@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#board-wrap">Skip to the board</a>
+<header class="masthead">
+  <div class="masthead-inner">
+    <p class="eyebrow">Token Launch Radar · radar-2</p>
+    <h1>Which pre-token protocol is worth farming next?</h1>
+    <p class="lede">Every protocol below records no token on DefiLlama. The board ranks them by an implied
+      value built only from the snapshot's own figures — TVL, seven-day growth, and how long it has
+      run with no token — and each row carries a concrete plan to farm it.</p>
+    <dl class="stats" id="stats"></dl>
+  </div>
+</header>
+<main>
+  <section class="controls" aria-label="Board controls">
+    <div class="control-row">
+      <label class="field search-field">Search
+        <input id="q" type="search" placeholder="Protocol name or slug…" autocomplete="off">
+      </label>
+      <label class="field">Category
+        <select id="category"></select>
+      </label>
+      <label class="field">Sort by
+        <select id="sort">
+          <option value="implied" selected>Implied value</option>
+          <option value="tvl">TVL</option>
+          <option value="growth">7-day growth</option>
+          <option value="age">Age with no token</option>
+        </select>
+      </label>
+      <div class="tabs" role="tablist" aria-label="Board view">
+        <button id="tab-pre" role="tab" aria-selected="true" class="tab active">Pre-token board</button>
+        <button id="tab-live" role="tab" aria-selected="false" class="tab">Live tokens</button>
+      </div>
+    </div>
+    <p class="hint" id="count-line"></p>
+  </section>
+  <div id="board-wrap">
+    <section class="board-col" aria-label="Ranked board">
+      <table class="board" id="board">
+        <thead>
+          <tr>
+            <th class="num">#</th>
+            <th>Protocol</th>
+            <th>Category</th>
+            <th class="num">TVL</th>
+            <th class="num">7d</th>
+            <th class="num">Age</th>
+            <th class="num">Implied value</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p class="empty" id="empty" hidden>No protocol matches this filter.</p>
+    </section>
+    <aside class="detail-col" id="detail" aria-label="Protocol detail" aria-live="polite"></aside>
+  </div>
+  <section class="model" aria-label="The value model">
+    <h2>How the implied value is built</h2>
+    <p class="formula">implied = TVL × category multiple × growth multiplier × maturity multiplier × chain multiplier</p>
+    <ul class="tiers">
+      <li><strong>0.40×</strong> vault managers — Risk Curators, Onchain Capital Allocator, Collateral Markets</li>
+      <li><strong>0.30×</strong> fee venues — Dexs, Lending, Derivatives, RWA, Basis Trading, CDP and the rest</li>
+      <li><strong>0.25×</strong> everything else</li>
+      <li><strong>0.50×</strong> Chain — a chain's token is its gas and security asset, valued on usage, not TVL</li>
+    </ul>
+    <p>Growth is the seven-day TVL change clamped to −60%…+120% at half weight. Maturity runs 0.60× to
+      1.00× over three years with no token (365 days when no listing date is recorded). Chain breadth adds
+      up to +10%. No protocol name is ever special-cased: the same function scores every row, and the
+      sandbox below re-runs it live.</p>
+    <details class="sandbox" id="sandbox">
+      <summary>Model sandbox — change the constants and re-rank the board</summary>
+      <div class="sandbox-grid" id="sandbox-grid"></div>
+      <div class="sandbox-actions">
+        <button id="sandbox-apply" type="button">Re-rank with these constants</button>
+        <button id="sandbox-reset" type="button">Reset to radar-2</button>
+        <span class="sandbox-note" id="sandbox-note">Showing the radar-2 board.</span>
+      </div>
+    </details>
+  </section>
+  <section class="method" aria-label="Method and provenance">
+    <h2>What counts, and what does not</h2>
+    <ul>
+      <li><strong>Rankable</strong> means the protocol records no token and is not a wrapped, staked or
+        bridged product of a token that already trades, not a versioned pool, and not an exchange
+        product. The snapshot's watchlist is the floor at $50M TVL, never the ceiling: this board
+        carries every rankable protocol below the floor too.</li>
+      <li><strong>“Records no token”</strong> is DefiLlama's record, not proof. A protocol on the list may
+        still hold a token its record does not carry.</li>
+      <li><strong>Live tokens</strong> sit on their own tab at their market values. They already trade, so
+        no model prices them here.</li>
+      <li><strong>Implied values are this entry's own claim</strong>, never a prediction that a token will
+        be issued, or when, or at what price.</li>
+      <li>Snapshot: DefiLlama protocols, fetched 2026-11-14. Farm plans are derived from each protocol's
+        own category, chains, TVL and age.</li>
+    </ul>
+  </section>
+</main>
+<footer class="foot">
+  <p>Token Radar · model radar-2 · data as of <span id="as-of"></span> · implied values are the entry's own claim.</p>
+</footer>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
