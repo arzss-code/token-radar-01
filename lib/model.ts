@@ -1,4 +1,4 @@
-// Token Launch Radar, model radar-3: a fitted log-log comparables curve, token odds
+// Token Launch Radar, model radar-4: a fitted log-log comparables curve, token odds
 // from launch cohorts, and a costed farm verdict per row.
 //
 // Everything is derived from the sealed snapshot at run time: the curve is fit by
@@ -32,10 +32,12 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** The fitted size curve: log(market cap) = intercept + slope * log(TVL). */
+/** The fitted size curve: log(market cap) = intercept + slope*(x-center) + quad*(x-center)^2, x = log(TVL). */
 export interface CurveFit {
   intercept: number;
   slope: number;
+  center: number;
+  quad: number;
   r2: number;
   n: number;
 }
@@ -51,6 +53,7 @@ export interface Validation {
   metric: string;
   flat_median: HeldOut;
   curve: HeldOut;
+  curve_quadratic: HeldOut;
   curve_cat_k10: HeldOut;
   curve_cat_k30: HeldOut;
   curve_growth: HeldOut;
@@ -125,6 +128,8 @@ export interface BoardRow {
   model: {
     intercept: number;
     slope: number;
+    center: number;
+    quad: number;
     log_tvl: number;
     fitted_log_mcap: number;
     odds_age_bucket: string;
@@ -222,7 +227,7 @@ export class SnapshotError extends Error {
   }
 }
 
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 /** The reference share of implied value one farmer is assumed to capture (0.001% of FDV: a 5% pool split among ~5,000 farmers). */
 export const REFERENCE_SHARE = 0.00001;
 /** The reference value of one farm hour, in dollars. */
@@ -232,6 +237,7 @@ export const CAPITAL_APY = 0.05;
 
 const DAY_MS = 86_400_000;
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /** A finite number, else `fallback`. */
@@ -300,7 +306,36 @@ function olsCurve(protocols: SnapshotProtocol[]): CurveFit {
     ss += r * r;
     st += (y - my) * (y - my);
   }
-  return { intercept, slope, r2: 1 - ss / st, n };
+  return { intercept, slope, center: 0, quad: 0, r2: 1 - ss / st, n };
+}
+
+/** Fitted log(market cap) for one protocol under a curve. */
+export function fittedLogMcap(fit: CurveFit, tvlUsd: number): number {
+  const d = Math.log(tvlUsd) - fit.center;
+  return fit.intercept + fit.slope * d + fit.quad * d * d;
+}
+
+/**
+ * Quadratic log-log curve, centred at the training mean of log(TVL) so the
+ * linear and quadratic terms stay numerically separate. This is the one
+ * candidate that beat the linear curve on both held-out tests.
+ */
+export function quadCurve(protocols: SnapshotProtocol[]): CurveFit {
+  const xs = protocols.map((p) => Math.log(p.tvl_usd));
+  const center = xs.reduce((s, x) => s + x, 0) / xs.length;
+  const X = xs.map((x) => [1, x - center, (x - center) * (x - center)]);
+  const y = protocols.map((p) => Math.log(p.mcap_usd!));
+  const beta = olsJoint(X, y);
+  const fit: CurveFit = { intercept: beta[0]!, slope: beta[1]!, center, quad: beta[2]!, r2: 0, n: protocols.length };
+  const my = y.reduce((s, v) => s + v, 0) / y.length;
+  let ss = 0, st = 0;
+  protocols.forEach((p, i) => {
+    const r = y[i]! - fittedLogMcap(fit, p.tvl_usd);
+    ss += r * r;
+    st += (y[i]! - my) * (y[i]! - my);
+  });
+  fit.r2 = 1 - ss / st;
+  return fit;
 }
 
 /** Small Gaussian-elimination solve for the joint OLS used by the growth/age term tests. */
@@ -346,7 +381,7 @@ function medianFold(preds: number[], actuals: number[]): number {
 function shrunkOffsets(train: SnapshotProtocol[], fit: CurveFit, k: number): Map<string, number> {
   const acc = new Map<string, { s: number; n: number }>();
   for (const p of train) {
-    const r = Math.log(p.mcap_usd!) - (fit.intercept + fit.slope * Math.log(p.tvl_usd));
+    const r = Math.log(p.mcap_usd!) - fittedLogMcap(fit, p.tvl_usd);
     const c = p.category ?? 'null';
     const v = acc.get(c) ?? { s: 0, n: 0 };
     v.s += r;
@@ -396,6 +431,7 @@ type Predictor = (p: SnapshotProtocol) => number;
 
 function fitPredictors(train: SnapshotProtocol[], asOf: string): Record<string, Predictor> {
   const curve = olsCurve(train);
+  const quad = quadCurve(train);
   const flat = (() => {
     const ms = train.map((p) => p.mcap_usd!).sort((a, b) => a - b);
     return ms[Math.floor(ms.length / 2)]!;
@@ -425,9 +461,10 @@ function fitPredictors(train: SnapshotProtocol[], asOf: string): Record<string, 
   })();
   return {
     flat: () => flat,
-    curve: (p) => Math.exp(curve.intercept + curve.slope * Math.log(p.tvl_usd)),
-    cat10: (p) => Math.exp(curve.intercept + curve.slope * Math.log(p.tvl_usd) + (cat10.get(p.category ?? 'null') ?? 0)),
-    cat30: (p) => Math.exp(curve.intercept + curve.slope * Math.log(p.tvl_usd) + (cat30.get(p.category ?? 'null') ?? 0)),
+    curve: (p) => Math.exp(fittedLogMcap(curve, p.tvl_usd)),
+    quad: (p) => Math.exp(fittedLogMcap(quad, p.tvl_usd)),
+    cat10: (p) => Math.exp(fittedLogMcap(curve, p.tvl_usd) + (cat10.get(p.category ?? 'null') ?? 0)),
+    cat30: (p) => Math.exp(fittedLogMcap(curve, p.tvl_usd) + (cat30.get(p.category ?? 'null') ?? 0)),
     growth: joint(true, false),
     age: joint(false, true),
     growthAge: joint(true, true),
@@ -437,7 +474,7 @@ function fitPredictors(train: SnapshotProtocol[], asOf: string): Record<string, 
 
 /** Test every candidate term twice: leave-one-out refits, and walk-forward (old trains, new tests). */
 function validate(fitSet: SnapshotProtocol[], asOf: string): Validation {
-  const names = ['flat', 'curve', 'cat10', 'cat30', 'growth', 'age', 'growthAge', 'catMedian'] as const;
+  const names = ['flat', 'curve', 'quad', 'cat10', 'cat30', 'growth', 'age', 'growthAge', 'catMedian'] as const;
   const loo: Record<string, number> = {};
   for (const name of names) {
     const preds: number[] = [];
@@ -466,6 +503,7 @@ function validate(fitSet: SnapshotProtocol[], asOf: string): Validation {
   const rejected: string[] = [];
   const labels: Record<string, string> = {
     curve: 'log-log size curve',
+    quad: 'quadratic log-TVL term',
     cat10: 'category offsets (shrink k=10)',
     cat30: 'category offsets (shrink k=30)',
     growth: '7-day growth term',
@@ -478,17 +516,18 @@ function validate(fitSet: SnapshotProtocol[], asOf: string): Validation {
   // The curve itself is kept when it beats the flat-median baseline on both.
   if (curveBeatsFlat) kept.push(labels.curve!);
   else rejected.push(labels.curve!);
-  for (const name of ['cat10', 'cat30', 'growth', 'age', 'growthAge', 'catMedian'] as const) {
+  for (const name of ['quad', 'cat10', 'cat30', 'growth', 'age', 'growthAge', 'catMedian'] as const) {
     (beatsCurve(name) ? kept : rejected).push(labels[name]!);
   }
   // The placebo is a control, never a candidate: it must fail against the curve, and it does.
   if (placebo.loo < loo.curve! && placebo.walk_forward < wf.curve!) kept.push(`${labels.placebo!} (WARNING: beat the curve)`);
   else rejected.push(labels.placebo!);
   // 90% interval from the kept model's leave-one-out residuals.
+  const finalName = beatsCurve('quad') ? 'quad' : 'curve';
   const residuals: number[] = [];
   for (let i = 0; i < fitSet.length; i++) {
     const train = fitSet.filter((_, j) => j !== i);
-    const pred = fitPredictors(train, asOf).curve!(fitSet[i]!);
+    const pred = fitPredictors(train, asOf)[finalName]!(fitSet[i]!);
     residuals.push(Math.log(fitSet[i]!.mcap_usd!) - Math.log(pred));
   }
   residuals.sort((a, b) => a - b);
@@ -498,6 +537,7 @@ function validate(fitSet: SnapshotProtocol[], asOf: string): Validation {
     metric: 'median fold error = median(exp(|log predicted - log actual|)); lower is better, 1 is perfect',
     flat_median: { loo: round4(loo.flat!), walk_forward: round4(wf.flat!) },
     curve: { loo: round4(loo.curve!), walk_forward: round4(wf.curve!) },
+    curve_quadratic: { loo: round4(loo.quad!), walk_forward: round4(wf.quad!) },
     curve_cat_k10: { loo: round4(loo.cat10!), walk_forward: round4(wf.cat10!) },
     curve_cat_k30: { loo: round4(loo.cat30!), walk_forward: round4(wf.cat30!) },
     curve_growth: { loo: round4(loo.growth!), walk_forward: round4(wf.growth!) },
@@ -613,19 +653,24 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${name} on ${chain} and leave the position open.`;
 }
 
-/** A protocol's farm plan: six steps, each an action with a cost and a time. */
+/** A protocol's farm plan: ten steps, each an action with a cost and a time. */
 export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const weeks = Math.ceil(hold / 7);
+  const setupGas = capital >= 150 ? 8 : 4;
   return [
-    stepText('Open a fresh wallet for this farm only and keep its seed phrase offline, never in a chat or a screenshot', 'under $3 of gas for the first transaction', '5 minutes'),
-    stepText(actionFor(p, capital, chain), `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, '15 minutes to set up'),
-    stepText('Return once a week and do one real action, such as a deposit, a swap, a borrow, or a vote, so the activity spans several snapshots', 'about $2 of gas a week', '10 minutes a week'),
-    stepText(`Keep the position open for at least ${hold} days; airdrop snapshots reward persistence, not one-day deposits`, `the $${capital} stays in the position for ${weeks} weeks`, `${hold} days`),
+    stepText('Open a fresh wallet for this farm only and keep its seed phrase offline, never in a chat or a screenshot', 'no fee to create the wallet', '5 minutes'),
+    stepText(`Fund the wallet on ${chain} with the farm capital plus a gas buffer, using a route you have used before`, `$${capital} of capital plus about $3 of gas money`, '10 minutes'),
+    stepText(actionFor(p, capital, chain), `$${capital} deployed and about $${setupGas} of gas`, '15 minutes to set up'),
+    stepText(`Make one second, smaller real action in ${p.name} a few days later, such as a top-up, swap, borrow, or vote, so the wallet is not a one-transaction account`, 'about $2 of gas', '10 minutes'),
+    stepText('Return once a week and do one real action so the activity spans several snapshots instead of a single day', 'about $2 of gas a week', '10 minutes a week'),
+    stepText('Once a month, check the position size, rewards balance, and any protocol announcement from its official channels', 'no fee to check', '10 minutes a month'),
+    stepText('If the protocol runs governance, quests, or a testnet, complete one genuine task rather than repeating empty transactions', 'about $1 of gas', '15 minutes'),
+    stepText(`Keep the position open for at least ${hold} days; airdrop snapshots reward persistence, not one-day deposits`, `the $${capital} stays deployed for ${weeks} weeks`, `${hold} days`),
     stepText(`Before claiming anything, open ${p.name}'s own points or rewards page and only ever follow a link the protocol itself publishes`, 'no fee to check, and never pay to claim', '10 minutes'),
-    stepText('Record the wallet, the dates, and every transaction hash in a farm log so the position can be repeated or unwound cleanly', 'nothing but the log', '5 minutes'),
+    stepText('Record the wallet, dates, capital, gas, and every transaction hash in a farm log so the position can be repeated or unwound cleanly', 'nothing but the log', '5 minutes'),
   ];
 }
 
@@ -633,8 +678,10 @@ function farmEconomics(p: SnapshotProtocol, age: number | null, odds: number, im
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const weeks = Math.ceil(hold / 7);
-  const gas = 8 + 2 * weeks;
-  const timeHours = round2(0.5 + (10 / 60) * weeks + 0.25);
+  // Itemised to match the 10-step plan: funding, setup, second action, weekly
+  // actions, and one governance/quest action.
+  const gas = 3 + (capital >= 150 ? 8 : 4) + 2 + 2 * weeks + 1;
+  const timeHours = round2(80 / 60 + (10 / 60) * weeks);
   const opp = round2(capital * CAPITAL_APY * (hold / 365));
   const expectedFarmer = odds * REFERENCE_SHARE * implied;
   // Net is all-in: gas + opportunity cost + the farm hours charged at the reference wage.
@@ -664,8 +711,9 @@ function verdictFor(farm: FarmEconomics): 'FARM' | 'THIN' | 'SKIP' {
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; curve: CurveFit; validation: Validation; oddsGlobal: number; oddsBuckets: OddsBucket[]; audit: Audit } {
   const fitSet = snapshot.protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
-  const curve = olsCurve(fitSet);
   const validation = validate(fitSet, snapshot.as_of);
+  // The quadratic term is used only because validation kept it on both tests.
+  const curve = validation.kept.includes('quadratic log-TVL term') ? quadCurve(fitSet) : olsCurve(fitSet);
   const { global: oddsGlobal, buckets: oddsBuckets, rateFor } = buildOdds(snapshot);
   const watch = new Set(snapshot.watchlist);
 
@@ -684,7 +732,7 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; curve: Curv
   const audit: Audit = { total: snapshot.protocols.length, ranked: ranked.length, live: liveCount, excluded: excluded.length, by_reason: byReason };
 
   const impliedOf = (p: SnapshotProtocol): number => {
-    const v = Math.exp(curve.intercept + curve.slope * Math.log(p.tvl_usd));
+    const v = Math.exp(fittedLogMcap(curve, p.tvl_usd));
     return Math.min(1e14, Math.max(1, Math.round(v)));
   };
 
@@ -741,10 +789,12 @@ export function buildBoard(snapshot: Snapshot): { board: BoardRow[]; curve: Curv
     ev_rank: evRank.get(s.p.slug)!,
     verdict: s.verdict,
     model: {
-      intercept: round4(curve.intercept),
-      slope: round4(curve.slope),
+      intercept: round6(curve.intercept),
+      slope: round6(curve.slope),
+      center: round6(curve.center),
+      quad: round6(curve.quad),
       log_tvl: round4(Math.log(s.p.tvl_usd)),
-      fitted_log_mcap: round4(curve.intercept + curve.slope * Math.log(s.p.tvl_usd)),
+      fitted_log_mcap: round4(fittedLogMcap(curve, s.p.tvl_usd)),
       odds_age_bucket: s.odds.bucket,
       odds_age_rate: s.odds.ageRate,
       odds_category_rate: s.odds.catRate,
@@ -828,7 +878,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     source: snapshot.source,
     floor_usd: snapshot.floor_usd,
     model_version: MODEL_VERSION,
-    curve: { intercept: round4(curve.intercept), slope: round4(curve.slope), r2: round4(curve.r2), n: curve.n },
+    curve: { intercept: round6(curve.intercept), slope: round6(curve.slope), center: round6(curve.center), quad: round6(curve.quad), r2: round4(curve.r2), n: curve.n },
     validation,
     odds_global: oddsGlobal,
     odds_buckets: oddsBuckets,

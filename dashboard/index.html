@@ -3,28 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Launch Radar — 226 pre-token protocols, fitted and odds-weighted</title>
+<title>Token Launch Radar</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <a class="skip" href="#board">Skip to the board</a>
 <header>
-  <p class="kicker">make.fun · token-radar-01 · model radar-3 · snapshot 2026-11-14 (DefiLlama)</p>
-  <h1>Token Launch Radar</h1>
-  <p class="lede">Every pre-token protocol in the snapshot, priced by a curve fitted to the
-  protocols that already trade — then weighted by how often protocols like it
-  actually launch. The board is ordered by implied value; expected value
-  (implied × odds) is shown on every row and sortable.</p>
-  <div id="kpis" class="kpis" aria-label="Key figures"></div>
+  <p class="kicker" id="kicker"></p>
+  <div class="title-row">
+    <h1>Token Launch Radar</h1>
+    <p class="lede">Pre-token protocols priced by a curve fitted to protocols that already trade, weighted by launch odds, with a costed farm plan on every row.</p>
+  </div>
+  <div id="kpis" class="kpis" aria-label="Integrity and key figures"></div>
   <p id="selfcheck" class="selfcheck" aria-live="polite"></p>
 </header>
 
 <nav class="tabs" aria-label="Views">
-  <button data-view="board" class="active">Board</button>
-  <button data-view="model">Model &amp; validation</button>
-  <button data-view="live">Live tokens</button>
-  <button data-view="audit">758 audit</button>
-  <button data-view="sandbox">Model sandbox</button>
+  <button data-view="board" class="active" aria-pressed="true">Board</button>
+  <button data-view="model" aria-pressed="false">Model &amp; validation</button>
+  <button data-view="live" aria-pressed="false">Live tokens</button>
+  <button data-view="audit" aria-pressed="false">Audit</button>
+  <button data-view="sandbox" aria-pressed="false">Model sandbox</button>
 </nav>
 
 <main>
@@ -45,15 +44,24 @@
         <option>FARM</option><option>THIN</option><option>SKIP</option>
       </select></label>
       <label class="check"><input id="f-watchlist" type="checkbox"> Watchlist only</label>
-      <span id="f-count" class="count"></span>
+      <span id="f-count" class="count" aria-live="polite"></span>
     </div>
-    <p class="hint">Click a column header to sort. Click a row for the full breakdown, farm plan and verdict.</p>
+    <p id="filter-banner" class="filter-banner" hidden></p>
+    <p class="hint">Sort by any column. Open a protocol for its model breakdown, net waterfall and 10-step farm plan.</p>
     <div class="tablewrap"><table id="board">
+      <caption class="sr-only">Ranked pre-token protocols</caption>
       <thead><tr>
-        <th data-sort="rank">#</th><th data-sort="name">Protocol</th><th data-sort="category">Category</th>
-        <th data-sort="chains">Chains</th><th data-sort="tvl">TVL</th><th data-sort="change">7d</th>
-        <th data-sort="age">Age</th><th data-sort="implied">Implied value</th><th data-sort="odds">Odds</th>
-        <th data-sort="ev">Expected value</th><th data-sort="verdict">Verdict</th><th data-sort="net">Net $</th><th data-sort="hour">$/hr</th>
+        <th data-sort="rank" aria-sort="ascending"><button type="button">#</button></th>
+        <th data-sort="name"><button type="button">Protocol</button></th>
+        <th data-sort="tvl"><button type="button">TVL</button></th>
+        <th data-sort="change"><button type="button">7d</button></th>
+        <th data-sort="age"><button type="button">Age</button></th>
+        <th data-sort="implied"><button type="button">Implied value</button></th>
+        <th data-sort="odds"><button type="button">Odds</button></th>
+        <th data-sort="ev"><button type="button">Expected value</button></th>
+        <th data-sort="verdict"><button type="button">Verdict</button></th>
+        <th data-sort="net"><button type="button">Net</button></th>
+        <th data-sort="hour"><button type="button">$/hr</button></th>
       </tr></thead>
       <tbody></tbody>
     </table></div>
@@ -62,46 +70,32 @@
 
   <section id="view-model" class="view" hidden>
     <h2>Model &amp; validation</h2>
-    <p>The size curve is fitted by least squares on the 128 live-token protocols
-    that carry a market cap, in every run, from this snapshot alone:</p>
-    <p class="formula">log(market cap) = 6.9646 + 0.5223 · log(TVL),&nbsp; R² = 0.1939</p>
-    <p>Implied value = exp(fitted log market cap). Expected value = implied value ×
-    token odds. Odds come from launch cohorts: the share of protocols that already
-    have a token, by age bucket (70%) blended with the same share by category (30%),
-    both shrunk toward the global rate 54.9% with k = 20.</p>
+    <p id="model-intro"></p>
+    <p class="formula" id="model-formula"></p>
+    <p id="odds-intro"></p>
     <h3>Held-out tests — median fold error (lower is better, 1 is perfect)</h3>
     <p>Every candidate term was tested twice: walk-forward (older protocols train,
     newer protocols test) and leave-one-out refits. A term is kept only if it beats
-    the curve-only model on <em>both</em> tests. Only the curve itself survived.</p>
+    the curve-only model on <em>both</em> tests.</p>
     <div id="valid-table"></div>
     <h3>Launch odds by age cohort</h3>
     <div id="odds-table"></div>
     <h3>Range honesty</h3>
-    <p>Each row carries a 90% interval from the curve's leave-one-out residuals
-    (5th percentile ×0.0308, 95th percentile ×15.5079), and the rank
-    range that interval implies. The fit is weak (R² = 0.1939) and the
-    intervals are wide on purpose: the market's own dispersion, not a promise.</p>
+    <p id="range-note"></p>
     <h3>Farm economics — reference assumptions</h3>
-    <p>Capital $50–$250 by TVL tier; gas about $8 to set up plus $2 a week; time
-    charged at $5 an hour; capital charged at 5% a year; one farmer is assumed to
-    capture 0.001% of implied value if a token launches. Net = odds × 0.001% ×
-    implied − gas − opportunity cost − time × $5. FARM means net ≥ $25;
+    <p>Capital $50–$250 by TVL tier; gas and time are itemised in each 10-step plan;
+    time is charged at $5 an hour; capital at 5% a year; one farmer is assumed to
+    capture 0.001% of implied value if a token launches. Net = expected farmer value
+    − gas − opportunity cost − time × $5. FARM means net ≥ $25 and at least $5/hour;
     THIN means net &gt; $0; otherwise SKIP. Break-even odds and break-even airdrop
     share are shown per row so any assumption can be substituted.</p>
     <h3>What was tried and rejected</h3>
-    <p>Category offsets shrunk toward the global median (k = 10 and k = 30), a 7-day
-    growth term, a protocol-age term, growth + age together, and a category-median
-    multiple all failed at least one blind test — the growth term even looked good
-    walk-forward (2.7903××) but was worse leave-one-out (3.7706××).
-    The placebo noise term (median of 20 seeded draws) also failed both tests
-    (walk-forward 3.1885××, LOO 3.6417××), as a control must.</p>
+    <p id="rejected-note"></p>
   </section>
 
   <section id="view-live" class="view" hidden>
     <h2>Live tokens — the market's own values</h2>
-    <p>416 protocols in the snapshot already have a token. They are never
-    mixed into the ranked board; their market caps are shown as the market states
-    them. The curve above is fitted on the 128 of them that carry a market cap.</p>
+    <p id="live-intro"></p>
     <div class="tablewrap"><table id="livetable">
       <thead><tr><th>Protocol</th><th>Category</th><th>Chains</th><th>TVL</th><th>Market cap</th><th>FDV/TVL</th><th>7d</th></tr></thead>
       <tbody></tbody>
@@ -109,7 +103,7 @@
   </section>
 
   <section id="view-audit" class="view" hidden>
-    <h2>758 audit — every protocol accounted for</h2>
+    <h2 id="audit-title">Audit — every protocol accounted for</h2>
     <p id="audit-line"></p>
     <p>Excluded by rule, never by name: exchanges, bridged products (the wrapped
     asset is the product), versioned pools, products named as wrapped or staked,
@@ -123,11 +117,10 @@
 
   <section id="view-sandbox" class="view" hidden>
     <h2>Model sandbox — change the constants, re-rank live</h2>
-    <p>This re-ranks the board in your browser only. It never changes the scored
-    board, which uses the fitted constants (intercept 6.9646, slope 0.5223).</p>
+    <p id="sandbox-intro"></p>
     <div class="sandbox">
-      <label>Intercept <input id="s-intercept" type="range" min="4" max="9" step="0.05" value="6.9646"> <output id="s-intercept-out"></output></label>
-      <label>Slope <input id="s-slope" type="range" min="0.2" max="0.9" step="0.01" value="0.5223"> <output id="s-slope-out"></output></label>
+      <label>Intercept <input id="s-intercept" type="range" min="4" max="9" step="0.05"> <output id="s-intercept-out"></output></label>
+      <label>Slope <input id="s-slope" type="range" min="0.2" max="0.9" step="0.01"> <output id="s-slope-out"></output></label>
       <label>Farmer share of implied value <input id="s-share" type="range" min="0.000002" max="0.0001" step="0.000002" value="0.00001"> <output id="s-share-out"></output></label>
       <button id="s-reset" type="button">Reset to fitted constants</button>
     </div>
@@ -140,10 +133,7 @@
 </main>
 
 <footer>
-  <p>Source: DefiLlama https://api.llama.fi/protocols, fetched 2026-11-14T01:18:33.201Z. Snapshot date 2026-11-14; floor $50,000,000.
-  Board 226 rows · total implied $$2,590,600,082 · total expected $$1,183,296,320 ·
-  top by implied value: Sentora Curator ($90,185,322) · top by expected value: Sentora Curator ($32,508,530) ·
-  verdicts FARM 63, THIN 86, SKIP 77.</p>
+  <p id="footer-line"></p>
   <p>Nothing here is investment advice. Implied values are a fitted comparables
   estimate with a wide honest interval, not a price target; odds are cohort
   frequencies, not a forecast for any single protocol.</p>

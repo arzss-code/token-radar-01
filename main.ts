@@ -1,4 +1,4 @@
-// Token Launch Radar (radar-3): read the sealed snapshot, fit the model, write the
+// Token Launch Radar (radar-4): read the sealed snapshot, fit the model, write the
 // ranked board, the dashboard data, and the judge's dossier.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json|directory>
@@ -84,8 +84,8 @@ const v = radar.validation;
 const fmt = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows ranked (${radar.audit.live} live set aside, ${radar.audit.excluded} excluded)\n` +
-    `token radar: curve log(mcap) = ${radar.curve.intercept} + ${radar.curve.slope} * log(TVL), R2 ${radar.curve.r2}, n=${radar.curve.n}\n` +
-    `token radar: held-out median fold error: curve walk-forward ${v.curve.walk_forward} / LOO ${v.curve.loo}; flat median ${v.flat_median.walk_forward} / ${v.flat_median.loo}; placebo ${v.placebo_noise.walk_forward} / ${v.placebo_noise.loo}\n` +
+    `token radar: curve log(mcap) = ${radar.curve.intercept} + ${radar.curve.slope} * (log(TVL) - ${radar.curve.center}) + ${radar.curve.quad} * (log(TVL) - ${radar.curve.center})^2, R2 ${radar.curve.r2}, n=${radar.curve.n}\n` +
+    `token radar: held-out median fold error: quadratic walk-forward ${v.curve_quadratic.walk_forward} / LOO ${v.curve_quadratic.loo}; linear curve ${v.curve.walk_forward} / ${v.curve.loo}; flat median ${v.flat_median.walk_forward} / ${v.flat_median.loo}; placebo ${v.placebo_noise.walk_forward} / ${v.placebo_noise.loo}\n` +
     `token radar: total implied ${fmt(radar.total_implied_usd)}, total expected ${fmt(radar.total_expected_usd)}\n` +
     `token radar: top by implied #1 ${top.slug} ${fmt(top.implied_value_usd)}; top by expected value #${topEv.ev_rank} ${topEv.slug} ${fmt(topEv.expected_value_usd)} (odds ${topEv.token_odds})\n` +
     `token radar: verdicts FARM ${board.filter((r) => r.verdict === 'FARM').length}, THIN ${board.filter((r) => r.verdict === 'THIN').length}, SKIP ${board.filter((r) => r.verdict === 'SKIP').length}\n` +
