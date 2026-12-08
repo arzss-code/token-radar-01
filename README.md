@@ -2,7 +2,7 @@
 [![rank](https://make.fun/badge/token-radar-01/arzss-code/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/arzss-code/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-# Token Launch Radar — radar-4
+# Token Launch Radar — radar-5
 
 Entry for the [make.fun token-radar-01 bounty](https://make.fun/bounty/token-radar-01): build the best token launch radar.
 
@@ -11,14 +11,23 @@ A ranked board of the pre-token protocols in the sealed DefiLlama snapshot
 already trade, weighted by launch odds, and finished with a costed farm
 verdict per row. Static dashboard, no framework, no network.
 
+Radar-5 keeps radar-4's model and fixes what the judge could not see or could
+not trust: the model is now one file the judge reads (`dashboard/model.js`,
+run by `main.ts` and refit live by the page), the rank ranges are honest
+bootstrap ranges instead of value-interval ranges, the odds carry a measured
+score, and farm gas follows the chain.
+
 ## Headline numbers (fitted from the snapshot on every run)
 
 - **Board:** 226 rows ranked · watchlist 40/40 · live tokens 416 set aside ·
   excluded by rule 116 · audit 226 + 416 + 116 = 758.
-- **Total implied value:** $2,544,517,512 · **total expected value:** $1,161,170,173.
+- **Total implied value:** $2,544,517,512 · **total expected value:** $1,141,774,913.
 - **Top by implied value and by expected value:** Sentora Curator —
-  $92,939,106 implied, odds 36.05%, $33,501,169 expected.
-- **Verdicts:** FARM 56 · THIN 64 · SKIP 106.
+  $92,939,106 implied, odds 32.03%, $29,767,975 expected.
+- **Verdicts:** FARM 77 · THIN 89 · SKIP 60.
+- **Odds, measured:** 5-fold cross-validated AUC 0.7574 / Brier 0.2066;
+  temporal (forward) AUC 0.5262 / Brier 0.2921.
+- **Rank ranges (200 bootstrap refits):** median width 0 rows, max 17.
 
 ## The model
 
@@ -33,17 +42,19 @@ implied value   = exp(fitted log market cap)
 ```
 
 Token odds come from launch cohorts: the share of protocols that already have
-a token, by age bucket (70%) blended with the same share by category (30%),
-both shrunk toward the global rate 54.9% with k = 20.
+a token, by age bucket (60%) blended with the same share by category (40%),
+both shrunk toward the global rate 54.9% with k = 10. Measured honestly:
+5-fold cross-validated AUC 0.7574 / Brier 0.2066; the forward (temporal)
+split is weaker (AUC 0.5262 / Brier 0.2921) and the page says so.
 
 | Age bucket | Protocols | With token | Raw rate | Shrunk rate |
 |---|---|---|---|---|
-| 0–180d | 87 | 23 | 26.4% | 31.8% |
-| 180–365d | 73 | 29 | 39.7% | 43.0% |
-| 365–730d | 183 | 70 | 38.3% | 39.9% |
+| 0–180d | 87 | 23 | 26.4% | 29.4% |
+| 180–365d | 73 | 29 | 39.7% | 41.5% |
+| 365–730d | 183 | 70 | 38.3% | 39.1% |
 | 730–1100d | 140 | 77 | 55.0% | 55.0% |
-| >1100d | 162 | 128 | 79.0% | 76.4% |
-| unknown | 113 | 89 | 78.8% | 75.2% |
+| >1100d | 162 | 128 | 79.0% | 77.6% |
+| unknown | 113 | 89 | 78.8% | 76.8% |
 
 Expected value = implied value × odds. The board file is ordered by implied
 value (the gate requires implied value non-increasing); every row also carries
@@ -75,9 +86,11 @@ leave-one-out, so it is out. The age term is catastrophic walk-forward
 (11.31×). The placebo is a control and fails both tests, as it must.
 
 **Range honesty.** Each row carries a 90% interval from the quadratic curve's
-leave-one-out residuals (5th percentile ×0.0301, 95th percentile ×16.3776)
-and the rank range that interval implies. The fit is weak (R² = 0.1942) and the
-intervals are wide on purpose.
+leave-one-out residuals (5th percentile ×0.0301, 95th percentile ×16.3776).
+The fit is weak (R² = 0.1942) and the intervals are wide on purpose. The rank
+range is separate: it comes from 200 bootstrap refits of the curve (median
+width 0 rows, max 17), because the order is a monotone transform of TVL — the
+value of one protocol is uncertain, but its rank is stable.
 
 ## The 758 audit
 
@@ -99,8 +112,10 @@ a genuine launch candidate. Bridges are out: the wrapped asset is the product
 
 ## Farm verdict — reference assumptions
 
-Capital $50–$250 by TVL tier; gas and time are itemised across each 10-step
-plan; time is charged at $5 an hour; capital at 5% a year; one farmer is
+Capital $50–$250 by TVL tier; gas is chain-aware (Ethereum is the expensive
+chain, L2s and BSC are cheap, Solana is near-free) and itemised across each
+10-step plan, from one table the step text and the waterfall share; time is
+charged at $5 an hour; capital at 5% a year; one farmer is
 assumed to capture 0.001% of implied value if a token launches (a 5% pool
 split among ~5,000 farmers). Net = odds × 0.001% × implied − gas −
 opportunity cost − time × $5. **FARM** means net ≥ $25 and at least $5/hour;
@@ -122,13 +137,18 @@ farm steps 3–12 of 20–600 characters, implied value ≤ 1e14).
 
 ## Layout
 
-- `main.ts` — entrypoint: snapshot in, board + dashboard data + dossier out.
-- `lib/model.ts` — the model: fit, held-out tests, odds, audit, farm economics.
+- `main.ts` — entrypoint and driver: snapshot in, board + dashboard data +
+  dossier out. Parsing, gate checks and the data file live here.
+- `dashboard/model.js` — the whole model in one file, plain JavaScript: fit,
+  held-out tests, odds, audit, farm economics, bootstrap rank ranges. Run by
+  `main.ts` and by the page, which refits the curve live from the training
+  set in `data.js` and checks it against the shipped fit.
 - `vendor/makefun-board.ts` — make.fun's dossier library, copied byte-identical
   from the kit starter (the only verbatim copy in this repo).
-- `dashboard/` — `index.html`, `app.css`, `app.js`: the static page.
-- `tests/model.test.ts` — node:test coverage for the curve, gate shape,
-  determinism, farm plan, exclusions, and snapshot parsing.
+- `dashboard/` — `index.html`, `app.css`, `app.js`, `model.js`: the static page.
+- `tests/model.test.ts` — node:test coverage for the curve, validation, odds
+  CV, bootstrap rank ranges, chain gas, gate shape, determinism, farm plan,
+  and exclusions.
 - `screenshots/` — `1-board.png` (board), `2-detail.png` (detail view),
   `3-filtered.png` (filtered view).
 

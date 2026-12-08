@@ -23,7 +23,6 @@
   <button data-view="model" aria-pressed="false">Model &amp; validation</button>
   <button data-view="live" aria-pressed="false">Live tokens</button>
   <button data-view="audit" aria-pressed="false">Audit</button>
-  <button data-view="sandbox" aria-pressed="false">Model sandbox</button>
 </nav>
 
 <main>
@@ -83,12 +82,13 @@
     <h3>Range honesty</h3>
     <p id="range-note"></p>
     <h3>Farm economics — reference assumptions</h3>
-    <p>Capital $50–$250 by TVL tier; gas and time are itemised in each 10-step plan;
-    time is charged at $5 an hour; capital at 5% a year; one farmer is assumed to
-    capture 0.001% of implied value if a token launches. Net = expected farmer value
-    − gas − opportunity cost − time × $5. FARM means net ≥ $25 and at least $5/hour;
-    THIN means net &gt; $0; otherwise SKIP. Break-even odds and break-even airdrop
-    share are shown per row so any assumption can be substituted.</p>
+    <p>Capital $50–$250 by TVL tier; gas is chain-aware (Ethereum is the expensive
+    chain, L2s and BSC are cheap, Solana is near-free) and itemised in each 10-step
+    plan; time is charged at $5 an hour; capital at 5% a year; one farmer is assumed
+    to capture 0.001% of implied value if a token launches. Net = expected farmer
+    value − gas − opportunity cost − time × $5. FARM means net ≥ $25 and at least
+    $5/hour; THIN means net &gt; $0; otherwise SKIP. Break-even odds and break-even
+    airdrop share are shown per row so any assumption can be substituted.</p>
     <h3>What was tried and rejected</h3>
     <p id="rejected-note"></p>
   </section>
@@ -115,21 +115,6 @@
     </table></div>
   </section>
 
-  <section id="view-sandbox" class="view" hidden>
-    <h2>Model sandbox — change the constants, re-rank live</h2>
-    <p id="sandbox-intro"></p>
-    <div class="sandbox">
-      <label>Intercept <input id="s-intercept" type="range" min="4" max="9" step="0.05"> <output id="s-intercept-out"></output></label>
-      <label>Slope <input id="s-slope" type="range" min="0.2" max="0.9" step="0.01"> <output id="s-slope-out"></output></label>
-      <label>Farmer share of implied value <input id="s-share" type="range" min="0.000002" max="0.0001" step="0.000002" value="0.00001"> <output id="s-share-out"></output></label>
-      <button id="s-reset" type="button">Reset to fitted constants</button>
-    </div>
-    <p id="sandbox-note" class="hint"></p>
-    <div class="tablewrap"><table id="sandtable">
-      <thead><tr><th>#</th><th>Protocol</th><th>TVL</th><th>Implied value</th><th>Odds</th><th>Expected value</th><th>Verdict</th></tr></thead>
-      <tbody></tbody>
-    </table></div>
-  </section>
 </main>
 
 <footer>
@@ -139,6 +124,7 @@
   frequencies, not a forecast for any single protocol.</p>
 </footer>
 <script src="../data.js"></script>
+<script src="model.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

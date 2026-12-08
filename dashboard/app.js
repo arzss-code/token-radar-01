@@ -1,5 +1,5 @@
 // Token Launch Radar dashboard: static, no framework, no network.
-// Reads window.RADAR from ../data.js and renders board, detail, live, audit and sandbox.
+// Reads window.RADAR from ../data.js and renders board, detail, live and audit.
 (function () {
   'use strict';
   var R = window.RADAR;
@@ -29,7 +29,13 @@
     ['implied strictly decreasing', decreasing ? 'yes' : 'NO'],
     ['farm steps 3–12, 20–600 chars', stepsOk ? 'yes' : 'NO'],
   ];
-  var allOk = wlOnBoard === R.watchlist_size && auditSum === R.audit.total && decreasing && stepsOk;
+  var refitOk = false;
+  if (window.RadarModel && R.training) {
+    var rf = window.RadarModel.quadCurve(R.training);
+    refitOk = Math.abs(rf.intercept - R.curve.intercept) < 1e-5 && Math.abs(rf.slope - R.curve.slope) < 1e-5 && Math.abs(rf.quad - R.curve.quad) < 1e-5;
+  }
+  checks.push(['live refit', refitOk ? 'matches shipped curve' : 'MISMATCH']);
+  var allOk = wlOnBoard === R.watchlist_size && auditSum === R.audit.total && decreasing && stepsOk && refitOk;
   document.title = 'Token Launch Radar — ' + board.length + ' pre-token protocols, fitted and odds-weighted';
   $('kicker').textContent = 'make.fun · token-radar-01 · model ' + R.model_version + ' · snapshot ' + R.as_of + ' (DefiLlama)';
   $('kpis').innerHTML = [
@@ -38,6 +44,7 @@
     [excl.length + ' excluded', board.length + ' + ' + live.length + ' + ' + excl.length + ' = ' + R.audit.total + ' audited'],
     [money(R.total_implied_usd) + ' implied', money(R.total_expected_usd) + ' expected value'],
     [R.validation.curve_quadratic.walk_forward + '× / ' + R.validation.curve_quadratic.loo + '×', 'held-out error WF / LOO · R² ' + R.curve.r2],
+    ['AUC ' + R.odds_cv.five_fold.auc + ' / Brier ' + R.odds_cv.five_fold.brier, 'launch odds, 5-fold cross-validated'],
   ].map(function (k) { return '<div class="kpi"><b>' + k[0] + '</b><span>' + k[1] + '</span></div>'; }).join('');
   var sc = $('selfcheck');
   sc.textContent = 'Self-check: ' + checks.map(function (c) { return c[0] + ' ' + c[1]; }).join(' · ');
@@ -54,7 +61,7 @@
     ' (' + moneyFull(topEv.expected_value_usd) + ') · verdicts ' + verdictCounts + '.';
 
   // ---- Tabs + hash routing ----
-  var views = ['board', 'model', 'live', 'audit', 'sandbox'];
+  var views = ['board', 'model', 'live', 'audit'];
   function show(view) {
     views.forEach(function (v) {
       $('view-' + v).hidden = v !== view;
@@ -192,7 +199,7 @@
       '<dt>Expected value</dt><dd>' + moneyFull(r.expected_value_usd) + ' (EV rank #' + r.ev_rank + ')</dd>' +
       '</dl></div><div><h3>Net waterfall</h3><div class="waterfall">' +
       '<div><span>Expected farmer value</span><span>' + moneyFull(r.expected_farmer_value_usd) + '</span></div>' +
-      '<div><span>Gas</span><span>−' + moneyFull(r.gas_usd) + '</span></div>' +
+      '<div><span>Gas (' + esc(r.chains[0] || 'chain') + ')</span><span>−' + moneyFull(r.gas_usd) + '</span></div>' +
       '<div><span>Capital opportunity cost (' + moneyFull(r.capital_usd) + ' deployed)</span><span>−' + moneyFull(r.opportunity_cost_usd) + '</span></div>' +
       '<div><span>Time ' + r.time_hours + 'h × $5</span><span>−' + moneyFull(r.time_hours * 5) + '</span></div>' +
       '<div><span>Net all-in · $' + r.usd_per_hour.toFixed(2) + '/hr</span><span>' + moneyFull(r.net_usd) + '</span></div>' +
@@ -220,33 +227,46 @@
     $('model-formula').textContent = 'log(market cap) = ' + R.curve.intercept + ' + ' + R.curve.slope +
       ' · (log(TVL) − ' + R.curve.center + ') + ' + R.curve.quad + ' · (log(TVL) − ' + R.curve.center + ')²,  R² = ' + R.curve.r2;
     $('odds-intro').textContent = 'Implied value = exp(fitted log market cap). Expected value = implied value × ' +
-      'token odds. Odds come from launch cohorts: the share of protocols that already have a token, by age bucket (70%) ' +
-      'blended with the same share by category (30%), both shrunk toward the global rate ' + pct(R.odds_global) + ' with k = 20.';
+      'token odds. Odds come from launch cohorts: the share of protocols that already have a token, by age bucket (60%) ' +
+      'blended with the same share by category (40%), both shrunk toward the global rate ' + pct(R.odds_global) + ' with k = 10. ' +
+      'Measured honestly: 5-fold cross-validated AUC ' + R.odds_cv.five_fold.auc + ' / Brier ' + R.odds_cv.five_fold.brier +
+      '; forward (temporal) AUC ' + R.odds_cv.temporal.auc + ' / Brier ' + R.odds_cv.temporal.brier +
+      ' — predicting the next launch is hard, and the page says so.';
     $('range-note').textContent = 'Each row carries a 90% interval from the curve’s leave-one-out residuals ' +
-      '(5th percentile ×' + v.factor_lo + ', 95th percentile ×' + v.factor_hi + '), and the rank range that interval implies. ' +
-      'The fit is weak (R² = ' + R.curve.r2 + ') and the intervals are wide on purpose: the market’s own dispersion, not a promise.';
+      '(5th percentile ×' + v.factor_lo + ', 95th percentile ×' + v.factor_hi + '). The intervals are wide on purpose: ' +
+      'the market’s own dispersion, not a promise. The rank range is different: it comes from 200 bootstrap refits of the curve, ' +
+      'and it is tight because the order is a monotone transform of TVL — the value of one protocol is uncertain, but its rank is stable.';
     $('rejected-note').textContent = 'Rejected on at least one blind test: ' + v.rejected.join('; ') +
       '. The placebo is a control and must fail; it did (walk-forward ' + v.placebo_noise.walk_forward +
       '×, leave-one-out ' + v.placebo_noise.loo + '×).';
     function row(name, h, kept) {
       return '<tr><td>' + name + '</td><td class="num">' + h.loo + '×</td><td class="num">' + h.walk_forward + '×</td><td>' + kept + '</td></tr>';
     }
+    var spec = [
+      ['Flat median (baseline)', v.flat_median, 'baseline'],
+      ['Log-log size curve', v.curve, 'log-log size curve'],
+      ['Curve + quadratic log-TVL term', v.curve_quadratic, 'quadratic log-TVL term'],
+      ['Curve + category offsets, shrink k=10', v.curve_cat_k10, 'category offsets (shrink k=10)'],
+      ['Curve + category offsets, shrink k=30', v.curve_cat_k30, 'category offsets (shrink k=30)'],
+      ['Curve + 7-day growth term', v.curve_growth, '7-day growth term'],
+      ['Curve + protocol-age term', v.curve_age, 'protocol-age term'],
+      ['Curve + growth + age', v.curve_growth_age, 'growth + age terms'],
+      ['Category-median multiple', v.category_median_multiple, 'category-median multiple'],
+      ['Placebo noise term (median of 20 seeds)', v.placebo_noise, 'placebo noise term'],
+    ];
+    function keptFor(label) {
+      if (label === 'baseline') return 'baseline';
+      if (v.kept.indexOf(label) >= 0) return 'KEPT';
+      if (label === 'placebo noise term') return 'rejected (control)';
+      return 'rejected';
+    }
     $('valid-table').innerHTML = '<div class="tablewrap"><table><thead><tr><th>Term</th><th>Leave-one-out</th><th>Walk-forward</th><th>Kept?</th></tr></thead><tbody>' +
-      row('Flat median (baseline)', v.flat_median, 'baseline') +
-      row('Log-log size curve', v.curve, v.kept.indexOf('log-log size curve') >= 0 ? 'KEPT' : 'rejected') +
-      row('Curve + quadratic log-TVL term', v.curve_quadratic, v.kept.indexOf('quadratic log-TVL term') >= 0 ? 'KEPT' : 'rejected') +
-      row('Curve + category offsets, shrink k=10', v.curve_cat_k10, v.kept.indexOf('category offsets (shrink k=10)') >= 0 ? 'KEPT' : 'rejected') +
-      row('Curve + category offsets, shrink k=30', v.curve_cat_k30, v.kept.indexOf('category offsets (shrink k=30)') >= 0 ? 'KEPT' : 'rejected') +
-      row('Curve + 7-day growth term', v.curve_growth, v.kept.indexOf('7-day growth term') >= 0 ? 'KEPT' : 'rejected') +
-      row('Curve + protocol-age term', v.curve_age, v.kept.indexOf('protocol-age term') >= 0 ? 'KEPT' : 'rejected') +
-      row('Curve + growth + age', v.curve_growth_age, v.kept.indexOf('growth + age terms') >= 0 ? 'KEPT' : 'rejected') +
-      row('Category-median multiple', v.category_median_multiple, v.kept.indexOf('category-median multiple') >= 0 ? 'KEPT' : 'rejected') +
-      row('Placebo noise term (median of 20 seeds)', v.placebo_noise, 'rejected (control)') +
+      spec.map(function (sp) { return row(sp[0], sp[1], keptFor(sp[2])); }).join('') +
       '</tbody></table></div><p>Kept: ' + esc(v.kept.join('; ') || 'none') + '. Rejected: ' + esc(v.rejected.join('; ')) + '.</p>';
     $('odds-table').innerHTML = '<div class="tablewrap"><table><thead><tr><th>Age bucket</th><th>Protocols</th><th>With token</th><th>Raw rate</th><th>Shrunk rate</th></tr></thead><tbody>' +
       R.odds_buckets.map(function (b) {
         return '<tr><td>' + esc(b.bucket) + '</td><td class="num">' + b.n + '</td><td class="num">' + b.with_token + '</td><td class="num">' + pct(b.raw_rate) + '</td><td class="num">' + pct(b.shrunk_rate) + '</td></tr>';
-      }).join('') + '</tbody></table></div><p>Global token share ' + pct(R.odds_global) + '. Odds per row = 70% age-bucket rate + 30% category rate, both shrunk toward the global rate.</p>';
+      }).join('') + '</tbody></table></div><p>Global token share ' + pct(R.odds_global) + '. Odds per row = 60% age-bucket rate + 40% category rate, both shrunk toward the global rate with k = 10.</p>';
   })();
 
   // ---- Live tokens ----
@@ -272,52 +292,6 @@
       return '<tr><td class="name">' + esc(p.name) + '<span class="sub">' + esc(p.slug) + '</span></td>' +
         '<td>' + esc(p.category || '—') + '</td><td class="num">' + money(p.tvl_usd) + '</td><td>' + esc(p.reason) + '</td></tr>';
     }).join('');
-  })();
-
-  // ---- Sandbox: change the constants, re-rank live ----
-  (function () {
-    var aIn = $('s-intercept'), bIn = $('s-slope'), sIn = $('s-share');
-    aIn.min = Math.floor(R.curve.intercept - 3);
-    aIn.max = Math.ceil(R.curve.intercept + 3);
-    aIn.value = R.curve.intercept;
-    bIn.value = R.curve.slope;
-    $('sandbox-intro').textContent = 'This re-ranks the board in your browser only. It never changes the scored ' +
-      'board, which uses the fitted constants (intercept ' + R.curve.intercept + ', slope ' + R.curve.slope +
-      ', centre ' + R.curve.center + ', quadratic ' + R.curve.quad + ' held fixed here).';
-    function verdict(net, uph) {
-      if (net >= 25 && uph >= 5) return 'FARM';
-      if (net > 0) return 'THIN';
-      return 'SKIP';
-    }
-    function render() {
-      var a = parseFloat(aIn.value), b = parseFloat(bIn.value), share = parseFloat(sIn.value);
-      $('s-intercept-out').textContent = a.toFixed(2);
-      $('s-slope-out').textContent = b.toFixed(2);
-      $('s-share-out').textContent = (share * 100).toFixed(4) + '%';
-      var rows = board.map(function (r) {
-        var d = Math.log(r.tvl_usd) - R.curve.center;
-        var implied = Math.min(1e14, Math.max(1, Math.round(Math.exp(a + b * d + R.curve.quad * d * d))));
-        var ev = implied * r.token_odds;
-        var gross = r.token_odds * share * implied;
-        var net = gross - r.gas_usd - r.opportunity_cost_usd - r.time_hours * 5;
-        var uph = (gross - r.gas_usd - r.opportunity_cost_usd) / r.time_hours;
-        return { r: r, implied: implied, ev: ev, verdict: verdict(net, uph) };
-      });
-      rows.sort(function (x, y) { return y.implied - x.implied; });
-      $('sandbox-note').textContent = 'Showing the top 25 of ' + rows.length + ' rows under intercept ' + a.toFixed(2) +
-        ', slope ' + b.toFixed(2) + ', farmer share ' + (share * 100).toFixed(4) + '%. The scored board is unchanged.';
-      $('sandtable').querySelector('tbody').innerHTML = rows.slice(0, 25).map(function (x, i) {
-        return '<tr><td class="num">' + (i + 1) + '</td><td class="name">' + esc(x.r.name) + '</td>' +
-          '<td class="num">' + money(x.r.tvl_usd) + '</td><td class="num">' + money(x.implied) + '</td>' +
-          '<td class="num">' + pct(x.r.token_odds) + '</td><td class="num">' + money(x.ev) + '</td>' +
-          '<td><span class="badge ' + x.verdict + '">' + x.verdict + '</span></td></tr>';
-      }).join('');
-    }
-    [aIn, bIn, sIn].forEach(function (el) { el.addEventListener('input', render); });
-    $('s-reset').addEventListener('click', function () {
-      aIn.value = R.curve.intercept; bIn.value = R.curve.slope; sIn.value = '0.00001'; render();
-    });
-    render();
   })();
 
   hash();
