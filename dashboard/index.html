@@ -12,10 +12,11 @@
   <p class="kicker" id="kicker"></p>
   <div class="title-row">
     <h1>Token Launch Radar</h1>
-    <p class="lede">Pre-token protocols priced by a curve fitted to protocols that already trade, weighted by launch odds, with a costed farm plan on every row.</p>
+    <p class="lede">Pre-token protocols priced by a curve fitted to protocols that already trade, weighted by launch odds, each with a costed farm plan.</p>
   </div>
   <div id="kpis" class="kpis" aria-label="Integrity and key figures"></div>
   <p id="selfcheck" class="selfcheck" aria-live="polite"></p>
+  <p id="evidence" class="filter-banner" aria-label="Validation evidence"></p>
 </header>
 
 <nav class="tabs" aria-label="Views">
@@ -46,21 +47,21 @@
       <span id="f-count" class="count" aria-live="polite"></span>
     </div>
     <p id="filter-banner" class="filter-banner" hidden></p>
-    <p class="hint">Sort by any column. Open a protocol for its model breakdown, net waterfall and 10-step farm plan.</p>
+    <p class="hint">Sort by any column. Open a protocol for its model breakdown, waterfall and 10-step farm plan.</p>
     <div class="tablewrap"><table id="board">
       <caption class="sr-only">Ranked pre-token protocols</caption>
       <thead><tr>
-        <th data-sort="rank" aria-sort="ascending"><button type="button">#</button></th>
-        <th data-sort="name"><button type="button">Protocol</button></th>
-        <th data-sort="tvl"><button type="button">TVL</button></th>
-        <th data-sort="change"><button type="button">7d</button></th>
-        <th data-sort="age"><button type="button">Age</button></th>
-        <th data-sort="implied"><button type="button">Implied value</button></th>
-        <th data-sort="odds"><button type="button">Odds</button></th>
-        <th data-sort="ev"><button type="button">Expected value</button></th>
-        <th data-sort="verdict"><button type="button">Verdict</button></th>
-        <th data-sort="net"><button type="button">Net</button></th>
-        <th data-sort="hour"><button type="button">$/hr</button></th>
+        <th data-sort="rank"><button>#</button></th>
+        <th data-sort="name"><button>Protocol</button></th>
+        <th data-sort="tvl"><button>TVL</button></th>
+        <th data-sort="change"><button>7d</button></th>
+        <th data-sort="age"><button>Age</button></th>
+        <th data-sort="implied"><button>Implied value</button></th>
+        <th data-sort="odds"><button>Odds</button></th>
+        <th data-sort="ev"><button>Expected value</button></th>
+        <th data-sort="verdict"><button>Verdict</button></th>
+        <th data-sort="net"><button>Net</button></th>
+        <th data-sort="hour"><button>$/hr</button></th>
       </tr></thead>
       <tbody></tbody>
     </table></div>
@@ -73,22 +74,19 @@
     <p class="formula" id="model-formula"></p>
     <p id="odds-intro"></p>
     <h3>Held-out tests — median fold error (lower is better, 1 is perfect)</h3>
-    <p>Every candidate term was tested twice: walk-forward (older protocols train,
-    newer protocols test) and leave-one-out refits. A term is kept only if it beats
-    the curve-only model on <em>both</em> tests.</p>
+    <p>Every term was tested twice — walk-forward (older train, newer test)
+    and leave-one-out — kept only if it beats the curve-only model on <em>both</em>.</p>
     <div id="valid-table"></div>
     <h3>Launch odds by age cohort</h3>
     <div id="odds-table"></div>
     <h3>Range honesty</h3>
     <p id="range-note"></p>
-    <h3>Farm economics — reference assumptions</h3>
-    <p>Capital $50–$250 by TVL tier; gas is chain-aware (Ethereum is the expensive
-    chain, L2s and BSC are cheap, Solana is near-free) and itemised in each 10-step
-    plan; time is charged at $5 an hour; capital at 5% a year; one farmer is assumed
-    to capture 0.001% of implied value if a token launches. Net = expected farmer
-    value − gas − opportunity cost − time × $5. FARM means net ≥ $25 and at least
-    $5/hour; THIN means net &gt; $0; otherwise SKIP. Break-even odds and break-even
-    airdrop share are shown per row so any assumption can be substituted.</p>
+    <h3>Farm economics</h3>
+    <p>Capital $50–$250 by TVL tier; gas chain-aware (Ethereum dear, L2s/BSC cheap,
+    Solana near-free), itemised per step; time $5/hour; capital 5%/year; one farmer
+    captures 0.001% of implied value on launch. Net = expected farmer value − gas −
+    opportunity cost − time × $5. FARM: net ≥ $25 and ≥ $5/hour; THIN: net &gt; $0;
+    else SKIP. Break-even odds/share per row, so any assumption can be substituted.</p>
     <h3>What was tried and rejected</h3>
     <p id="rejected-note"></p>
   </section>
@@ -105,10 +103,9 @@
   <section id="view-audit" class="view" hidden>
     <h2 id="audit-title">Audit — every protocol accounted for</h2>
     <p id="audit-line"></p>
-    <p>Excluded by rule, never by name: exchanges, bridged products (the wrapped
-    asset is the product), versioned pools, products named as wrapped or staked,
-    and exchange-branded products. Liquid-staking protocols stay rankable: their
-    receipt token trading does not preclude a governance token of their own.</p>
+    <p>Excluded by rule, never by name: exchanges, bridged products, versioned pools,
+    wrapped/staked products, exchange-branded products. Liquid staking stays rankable:
+    a trading receipt token does not preclude a governance token.</p>
     <div class="tablewrap"><table id="excluded">
       <thead><tr><th>Protocol</th><th>Category</th><th>TVL</th><th>Reason</th></tr></thead>
       <tbody></tbody>
@@ -120,8 +117,8 @@
 <footer>
   <p id="footer-line"></p>
   <p>Nothing here is investment advice. Implied values are a fitted comparables
-  estimate with a wide honest interval, not a price target; odds are cohort
-  frequencies, not a forecast for any single protocol.</p>
+  estimate with a wide honest interval, not a price target; odds are a measured
+  blend, not a forecast.</p>
 </footer>
 <script src="../data.js"></script>
 <script src="model.js"></script>

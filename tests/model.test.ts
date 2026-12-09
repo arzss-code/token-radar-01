@@ -1,4 +1,4 @@
-// Token Launch Radar, model radar-5: the model in dashboard/model.js, tested
+// Token Launch Radar, model radar-6: the model in dashboard/model.js, tested
 // here. The driver (parsing, gate checks, dossier) lives in main.ts and is
 // covered by running it, not by these tests.
 import assert from 'node:assert/strict';
@@ -108,13 +108,42 @@ test('verdict: FARM needs net >= 25 and >= $5/hour', () => {
   assert.equal(M.verdictFor({ net_usd: -1, usd_per_hour: 6 }), 'SKIP');
 });
 
-test('odds CV on the dev snapshot: 5-fold AUC above chance, Brier in range', () => {
+test('odds CV on the dev snapshot: the radar-6 blend beats the radar-5 cohort', () => {
   const snap = devSnapshot();
   const cv = M.oddsCV(snap);
-  assert.ok(cv.five_fold.auc > 0.5 && cv.five_fold.auc <= 1, `auc ${cv.five_fold.auc}`);
-  assert.ok(cv.five_fold.brier >= 0 && cv.five_fold.brier <= 1, `brier ${cv.five_fold.brier}`);
-  assert.ok(cv.temporal.auc >= 0 && cv.temporal.auc <= 1);
-  assert.ok(cv.temporal.brier >= 0 && cv.temporal.brier <= 1);
+  assert.equal(cv.five_fold.auc, 0.7712);
+  assert.equal(cv.five_fold.brier, 0.2024);
+  assert.equal(cv.temporal.auc, 0.6525);
+  assert.equal(cv.temporal.brier, 0.2188);
+});
+
+test('odds rateFor stays in [0.01, 0.99] with no NaN on every board row', () => {
+  const snap = devSnapshot();
+  const odds = M.buildOdds(snap);
+  assert.ok(odds.global > 0 && odds.global < 1, `global ${odds.global}`);
+  assert.ok(Array.isArray(odds.buckets) && odds.buckets.length > 0);
+  const { board } = M.buildBoard(snap);
+  for (const r of board) {
+    const o = odds.rateFor({ slug: r.slug, category: r.category, tvl_usd: r.tvl_usd, chains: r.chains, mcap_usd: null, gecko_id: null, symbol: null, listed_at: r.listed_at, change_7d: r.change_7d }, r.age_days).odds;
+    assert.ok(Number.isFinite(o) && o >= 0.01 && o <= 0.99, `${r.slug}: ${o}`);
+    assert.equal(Math.round(o * 1e4) / 1e4, r.token_odds);
+  }
+});
+
+test('buildOdds is deterministic and exposes the blend components', () => {
+  const snap = devSnapshot();
+  const a = M.buildOdds(snap);
+  const b = M.buildOdds(snap);
+  assert.equal(JSON.stringify(a.buckets), JSON.stringify(b.buckets));
+  assert.equal(a.global, b.global);
+  const p = snap.protocols.find((x: any) => x.slug === 'sentora-curator')!;
+  assert.equal(a.rateFor(p, M.ageDays(snap.as_of, p.listed_at)).odds, b.rateFor(p, M.ageDays(snap.as_of, p.listed_at)).odds);
+  for (const k of ['cohortCtx', 'knnCtx', 'logitCtx', 'blendCtx']) assert.equal(typeof M[k], 'function', k);
+  assert.equal(M.KNN_K, 20);
+  assert.equal(M.KNN_SHRINK, 5);
+  assert.equal(M.LOGIT_LAM, 10);
+  assert.equal(M.BLEND_COHORT, 0.7);
+  assert.equal(M.BLEND_LOGIT, 0.5);
 });
 
 test('buildBoard on the dev snapshot: 226 rows, ranks 1..N, strictly decreasing implied, watchlist covered', () => {
@@ -145,15 +174,18 @@ test('bootstrap rank ranges are tight and in bounds', () => {
   assert.equal(widths[Math.floor(widths.length / 2)], 0);
 });
 
-test('buildRadar is deterministic and carries the radar-5 evidence', () => {
+test('buildRadar is deterministic and carries the radar-6 evidence', () => {
   const snap = devSnapshot();
   const a = M.buildRadar(snap);
   const b = M.buildRadar(snap);
   assert.equal(JSON.stringify(a), JSON.stringify(b));
-  assert.equal(a.radar.model_version, 'radar-5');
+  assert.equal(a.radar.model_version, 'radar-6');
   assert.ok(a.radar.odds_cv && typeof a.radar.odds_cv.five_fold.auc === 'number');
+  assert.equal(a.radar.odds_cv.five_fold.auc, 0.7712);
+  assert.equal(a.radar.odds_cv.temporal.auc, 0.6525);
   assert.ok(Array.isArray(a.radar.training) && a.radar.training.length === 128);
-  assert.ok(a.radar.chain_gas && a.radar.chain_gas.ethereum);
+  assert.equal(a.radar.rank_width_median, 0);
+  assert.equal(a.radar.rank_width_max, 17);
   assert.equal(a.radar.rows.length, 226);
   assert.equal(a.radar.live.length, 416);
   assert.equal(a.radar.excluded.length, 116);

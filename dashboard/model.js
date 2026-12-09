@@ -1,20 +1,13 @@
-// Token Launch Radar, model radar-5: one model file, run by main.ts and by the
-// dashboard page itself (the page refits the curve live from the training set
-// in data.js and checks it against the shipped fit).
+// Token Launch Radar, model radar-6: one file, run by main.ts and by the page,
+// which refits the curve live from data.js and checks it against the shipped fit.
 (function () {
   'use strict';
-  var MODEL_VERSION = 'radar-5';
-  var REFERENCE_SHARE = 0.00001;
-  var HOUR_VALUE_USD = 5;
-  var CAPITAL_APY = 0.05;
-  var ODDS_K = 10;
-  var ODDS_W_AGE = 0.6;
-  var BOOTSTRAP_REFITS = 200;
-  var BOOTSTRAP_SEED = 20261208;
-  var DAY_MS = 86400000;
-  var round4 = function (n) { return Math.round(n * 1e4) / 1e4; };
-  var round6 = function (n) { return Math.round(n * 1e6) / 1e6; };
-  var round2 = function (n) { return Math.round(n * 100) / 100; };
+  var MODEL_VERSION = 'radar-6', REFERENCE_SHARE = 0.00001, HOUR_VALUE_USD = 5, CAPITAL_APY = 0.05;
+  var ODDS_K = 10, ODDS_W_AGE = 0.6, BOOTSTRAP_REFITS = 200, BOOTSTRAP_SEED = 20261208;
+  var r4 = function (n) { return Math.round(n * 1e4) / 1e4; };
+  var clamp01 = function (o) { return Math.min(0.99, Math.max(0.01, o)); };
+  var r6 = function (n) { return Math.round(n * 1e6) / 1e6; };
+  var r2 = function (n) { return Math.round(n * 100) / 100; };
   function finite(value, fallback) {
     return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   }
@@ -23,20 +16,21 @@
     var a = Date.parse(asOf + 'T00:00:00Z');
     var b = Date.parse(listedAt + 'T00:00:00Z');
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-    return Math.max(0, Math.floor((a - b) / DAY_MS));
+    return Math.max(0, Math.floor((a - b) / 86400000));
   }
   function isPreToken(p) {
     return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
   }
+  function catOf(p) { return p.category === null ? 'null' : p.category; }
   var VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
   var WRAPPED_WORD = /\b(wrapped|staked|staking)\b/i;
-  var EXCHANGES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
+  var EXCHANGES = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)/;
   function exclusionReason(p) {
     if (p.category === 'CEX') return 'exchange';
-    if (p.category === 'Bridge' || p.category === 'Canonical Bridge' || p.category === 'Cross Chain Bridge') return 'bridged product';
+    if (/Bridge/.test(p.category || '')) return 'bridged product';
     if (VERSIONED.test(p.name)) return 'versioned pool';
     if (WRAPPED_WORD.test(p.name)) return 'wrapped/staked product';
-    if (EXCHANGES.some(function (e) { return p.name.startsWith(e); })) return 'exchange-branded product';
+    if (EXCHANGES.test(p.name)) return 'exchange-branded product';
     return null;
   }
   function isRankable(p) {
@@ -105,21 +99,17 @@
     return fit;
   }
   var clampGrowth = function (p) { return Math.min(120, Math.max(-60, finite(p.change_7d, 0))) / 100; };
-  var ageFrac = function (asOf, p) {
-    var a = ageDays(asOf, p.listed_at);
-    return Math.min(a === null ? 365 : a, 1095) / 1095;
-  };
+  var ageFrac = function (asOf, p) { var a = ageDays(asOf, p.listed_at); return Math.min(a === null ? 365 : a, 1095) / 1095; };
+  function median(a) { var b = a.slice().sort(function (x, y) { return x - y; }); return b[Math.floor(b.length / 2)]; }
   function medianFold(preds, actuals) {
-    var e = preds.map(function (pr, i) { return Math.exp(Math.abs(Math.log(pr) - Math.log(actuals[i]))); });
-    e.sort(function (a, b) { return a - b; });
-    return e[Math.floor(e.length / 2)];
+    return median(preds.map(function (pr, i) { return Math.exp(Math.abs(Math.log(pr) - Math.log(actuals[i]))); }));
   }
   function shrunkOffsets(train, fit, k) {
     var acc = new Map();
     for (var i = 0; i < train.length; i++) {
       var p = train[i];
       var r = Math.log(p.mcap_usd) - fittedLogMcap(fit, p.tvl_usd);
-      var c = p.category === null ? 'null' : p.category;
+      var c = catOf(p);
       var v = acc.get(c) || { s: 0, n: 0 };
       v.s += r; v.n += 1;
       acc.set(c, v);
@@ -129,8 +119,7 @@
     return out;
   }
   function noiseFor(slug, seed) {
-    var s = seed || 0;
-    var h = 2166136261 ^ Math.imul(s + 1, 2654435761);
+    var h = 2166136261 ^ Math.imul((seed || 0) + 1, 2654435761);
     for (var i = 0; i < slug.length; i++) { h ^= slug.charCodeAt(i); h = Math.imul(h, 16777619); }
     var x = h >>> 0;
     x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
@@ -139,6 +128,9 @@
   function placeboMedian(fitSet, dated, half) {
     var loos = [];
     var wfs = [];
+    var trainW = dated.slice(0, half);
+    var testW = dated.slice(half);
+    var fitW = olsCurve(trainW);
     for (var seed = 0; seed < 20; seed++) {
       var preds = [];
       var acts = [];
@@ -146,58 +138,48 @@
         var train = fitSet.filter(function (_, j) { return j !== i; });
         var fit = olsCurve(train);
         var p = fitSet[i];
-        preds.push(Math.exp(fit.intercept + fit.slope * Math.log(p.tvl_usd) + 0.6 * noiseFor(p.slug, seed)));
+        preds.push(Math.exp(fittedLogMcap(fit, p.tvl_usd) + 0.6 * noiseFor(p.slug, seed)));
         acts.push(p.mcap_usd);
       }
       loos.push(medianFold(preds, acts));
-      var trainW = dated.slice(0, half);
-      var testW = dated.slice(half);
-      var fitW = olsCurve(trainW);
-      wfs.push(medianFold(testW.map(function (p) { return Math.exp(fitW.intercept + fitW.slope * Math.log(p.tvl_usd) + 0.6 * noiseFor(p.slug, seed)); }), testW.map(function (p) { return p.mcap_usd; })));
+      wfs.push(medianFold(testW.map(function (p) { return Math.exp(fittedLogMcap(fitW, p.tvl_usd) + 0.6 * noiseFor(p.slug, seed)); }), testW.map(function (p) { return p.mcap_usd; })));
     }
     loos.sort(function (a, b) { return a - b; });
     wfs.sort(function (a, b) { return a - b; });
-    return { loo: round4(loos[10]), walk_forward: round4(wfs[10]) };
+    return { loo: r4(loos[10]), walk_forward: r4(wfs[10]) };
   }
   function fitPredictors(train, asOf) {
     var curve = olsCurve(train);
     var quad = quadCurve(train);
-    var flat = (function () {
-      var ms = train.map(function (p) { return p.mcap_usd; }).sort(function (a, b) { return a - b; });
-      return ms[Math.floor(ms.length / 2)];
-    })();
+    var flat = median(train.map(function (p) { return p.mcap_usd; }));
     var cat10 = shrunkOffsets(train, curve, 10);
     var cat30 = shrunkOffsets(train, curve, 30);
+    var rowOf = function (p, useG, useA) { return [1, Math.log(p.tvl_usd)].concat(useG ? [clampGrowth(p)] : []).concat(useA ? [ageFrac(asOf, p)] : []); };
     var joint = function (useG, useA) {
-      var X = train.map(function (p) {
-        return [1, Math.log(p.tvl_usd)].concat(useG ? [clampGrowth(p)] : []).concat(useA ? [ageFrac(asOf, p)] : []);
-      });
-      var beta = olsJoint(X, train.map(function (p) { return Math.log(p.mcap_usd); }));
-      return function (p) {
-        var x = [1, Math.log(p.tvl_usd)].concat(useG ? [clampGrowth(p)] : []).concat(useA ? [ageFrac(asOf, p)] : []);
-        return Math.exp(x.reduce(function (s, v, j) { return s + v * beta[j]; }, 0));
-      };
+      var beta = olsJoint(train.map(function (p) { return rowOf(p, useG, useA); }), train.map(function (p) { return Math.log(p.mcap_usd); }));
+      return function (p) { return Math.exp(rowOf(p, useG, useA).reduce(function (s, v, j) { return s + v * beta[j]; }, 0)); };
     };
     var catMedian = (function () {
       var byCat = new Map();
       for (var i = 0; i < train.length; i++) {
         var p = train[i];
-        var arr = byCat.get(p.category === null ? 'null' : p.category) || [];
+        var arr = byCat.get(catOf(p)) || [];
         arr.push(p.mcap_usd / p.tvl_usd);
-        byCat.set(p.category === null ? 'null' : p.category, arr);
+        byCat.set(catOf(p), arr);
       }
       var med = new Map();
-      byCat.forEach(function (v, c) { v.sort(function (a, b) { return a - b; }); med.set(c, v[Math.floor(v.length / 2)]); });
-      var all = train.map(function (p) { return p.mcap_usd / p.tvl_usd; }).sort(function (a, b) { return a - b; });
-      var glob = all[Math.floor(all.length / 2)];
-      return function (p) { return (med.get(p.category === null ? 'null' : p.category) || glob) * p.tvl_usd; };
+      byCat.forEach(function (v, c) { med.set(c, median(v)); });
+      var glob = median(train.map(function (p) { return p.mcap_usd / p.tvl_usd; }));
+      return function (p) { return (med.get(catOf(p)) || glob) * p.tvl_usd; };
     })();
+    var expFit = function (f) { return function (p) { return Math.exp(fittedLogMcap(f, p.tvl_usd)); }; };
+    var expCat = function (m) { return function (p) { return Math.exp(fittedLogMcap(curve, p.tvl_usd) + (m.get(catOf(p)) || 0)); }; };
     return {
       flat: function () { return flat; },
-      curve: function (p) { return Math.exp(fittedLogMcap(curve, p.tvl_usd)); },
-      quad: function (p) { return Math.exp(fittedLogMcap(quad, p.tvl_usd)); },
-      cat10: function (p) { return Math.exp(fittedLogMcap(curve, p.tvl_usd) + (cat10.get(p.category === null ? 'null' : p.category) || 0)); },
-      cat30: function (p) { return Math.exp(fittedLogMcap(curve, p.tvl_usd) + (cat30.get(p.category === null ? 'null' : p.category) || 0)); },
+      curve: expFit(curve),
+      quad: expFit(quad),
+      cat10: expCat(cat10),
+      cat30: expCat(cat30),
       growth: joint(true, false),
       age: joint(false, true),
       growthAge: joint(true, true),
@@ -206,73 +188,56 @@
   }
   function validate(fitSet, asOf) {
     var names = ['flat', 'curve', 'quad', 'cat10', 'cat30', 'growth', 'age', 'growthAge', 'catMedian'];
-    var loo = {};
-    for (var ni = 0; ni < names.length; ni++) {
-      var name = names[ni];
-      var preds = [];
-      var acts = [];
-      for (var i = 0; i < fitSet.length; i++) {
-        var train = fitSet.filter(function (_, j) { return j !== i; });
-        var pred = fitPredictors(train, asOf)[name];
-        preds.push(pred(fitSet[i]));
-        acts.push(fitSet[i].mcap_usd);
-      }
-      loo[name] = medianFold(preds, acts);
+    var looP = {}, acts = [];
+    for (var ni = 0; ni < names.length; ni++) looP[names[ni]] = [];
+    for (var i = 0; i < fitSet.length; i++) {
+      var train = fitSet.filter(function (_, j) { return j !== i; });
+      var pr = fitPredictors(train, asOf);
+      for (var nj = 0; nj < names.length; nj++) looP[names[nj]].push(pr[names[nj]](fitSet[i]));
+      acts.push(fitSet[i].mcap_usd);
     }
+    var loo = {};
+    for (var nk in looP) loo[nk] = medianFold(looP[nk], acts);
     var dated = fitSet.filter(function (p) { return p.listed_at !== null; }).sort(function (a, b) { return a.listed_at < b.listed_at ? -1 : 1; });
     var half = Math.floor(dated.length / 2);
     var trainW = dated.slice(0, half);
     var testW = dated.slice(half);
     var wfPreds = fitPredictors(trainW, asOf);
     var wf = {};
-    for (var nj = 0; nj < names.length; nj++) {
-      var nm = names[nj];
-      wf[nm] = medianFold(testW.map(function (p) { return wfPreds[nm](p); }), testW.map(function (p) { return p.mcap_usd; }));
-    }
+    for (var nm = 0; nm < names.length; nm++) wf[names[nm]] = medianFold(testW.map(function (p) { return wfPreds[names[nm]](p); }), testW.map(function (p) { return p.mcap_usd; }));
     var placebo = placeboMedian(fitSet, dated, half);
-    var beatsCurve = function (nm) { return loo[nm] < loo.curve && wf[nm] < wf.curve; };
+    var beatsCurve = function (n) { return loo[n] < loo.curve && wf[n] < wf.curve; };
     var curveBeatsFlat = loo.curve < loo.flat && wf.curve < wf.flat;
-    var kept = [];
-    var rejected = [];
+    var kept = [], rejected = [];
     var labels = {
-      curve: 'log-log size curve',
+      curve: 'size curve',
       quad: 'quadratic log-TVL term',
-      cat10: 'category offsets (shrink k=10)',
-      cat30: 'category offsets (shrink k=30)',
-      growth: '7-day growth term',
-      age: 'protocol-age term',
-      growthAge: 'growth + age terms',
-      catMedian: 'category-median multiple',
-      placebo: 'placebo noise term',
+      cat10: 'category offsets k=10',
+      cat30: 'category offsets k=30',
+      growth: 'growth term',
+      age: 'age term',
+      growthAge: 'growth + age',
+      catMedian: 'category median',
+      placebo: 'placebo noise',
     };
-    if (curveBeatsFlat) kept.push(labels.curve); else rejected.push(labels.curve);
+    (curveBeatsFlat ? kept : rejected).push(labels.curve);
     var cands = ['quad', 'cat10', 'cat30', 'growth', 'age', 'growthAge', 'catMedian'];
-    for (var ci = 0; ci < cands.length; ci++) {
-      if (beatsCurve(cands[ci])) kept.push(labels[cands[ci]]); else rejected.push(labels[cands[ci]]);
-    }
+    for (var ci = 0; ci < cands.length; ci++) (beatsCurve(cands[ci]) ? kept : rejected).push(labels[cands[ci]]);
     if (placebo.loo < loo.curve && placebo.walk_forward < wf.curve) kept.push(labels.placebo + ' (WARNING: beat the curve)');
     else rejected.push(labels.placebo);
     var finalName = beatsCurve('quad') ? 'quad' : 'curve';
-    var residuals = [];
-    for (var ri = 0; ri < fitSet.length; ri++) {
-      var tr = fitSet.filter(function (_, j) { return j !== ri; });
-      var pr = fitPredictors(tr, asOf)[finalName](fitSet[ri]);
-      residuals.push(Math.log(fitSet[ri].mcap_usd) - Math.log(pr));
-    }
-    residuals.sort(function (a, b) { return a - b; });
-    var p5 = residuals[Math.floor(0.05 * (residuals.length - 1))];
-    var p95 = residuals[Math.floor(0.95 * (residuals.length - 1))];
-    var t = { metric: 'median fold error = median(exp(|log predicted - log actual|)); lower is better, 1 is perfect' };
-    [['flat_median', 'flat'], ['curve', 'curve'], ['curve_quadratic', 'quad'], ['curve_cat_k10', 'cat10'], ['curve_cat_k30', 'cat30'], ['curve_growth', 'growth'], ['curve_age', 'age'], ['curve_growth_age', 'growthAge'], ['category_median_multiple', 'catMedian']].forEach(function (sp) { t[sp[0]] = { loo: round4(loo[sp[1]]), walk_forward: round4(wf[sp[1]]) }; });
+    var res = fitSet.map(function (p, i) { return Math.log(p.mcap_usd) - Math.log(looP[finalName][i]); }).sort(function (a, b) { return a - b; });
+    var p5 = res[Math.floor(0.05 * (res.length - 1))];
+    var p95 = res[Math.floor(0.95 * (res.length - 1))];
+    var t = {};
+    [['flat_median', 'flat'], ['curve', 'curve'], ['curve_quadratic', 'quad'], ['curve_cat_k10', 'cat10'], ['curve_cat_k30', 'cat30'], ['curve_growth', 'growth'], ['curve_age', 'age'], ['curve_growth_age', 'growthAge'], ['category_median_multiple', 'catMedian']].forEach(function (sp) { t[sp[0]] = { loo: r4(loo[sp[1]]), walk_forward: r4(wf[sp[1]]) }; });
     t.placebo_noise = placebo; t.kept = kept; t.rejected = rejected;
-    t.residual_p5 = round4(p5); t.residual_p95 = round4(p95);
-    t.factor_lo = round4(Math.exp(p5)); t.factor_hi = round4(Math.exp(p95));
+    t.factor_lo = r4(Math.exp(p5)); t.factor_hi = r4(Math.exp(p95));
     return t;
   }
-  var ODDS_K = 10;
-  var ODDS_W_AGE = 0.6;
-  var BOOTSTRAP_REFITS = 200;
-  var BOOTSTRAP_SEED = 20261208;
+  // Peer odds, radar-6: 0.5*[0.7*cohort(K=10,wAge=0.6)+0.3*kNN(k=20)] + 0.5*ridge-logit(lam=10, IRLS).
+  // 5-fold AUC 0.7712/Brier 0.2024, temporal 0.6525/0.2188 (radar-5 cohort: 0.7574/0.2066, 0.5262/0.2921).
+  var KNN_K = 20, KNN_SHRINK = 5, LOGIT_LAM = 10, BLEND_COHORT = 0.7, BLEND_LOGIT = 0.5;
   function ageBucket(age) {
     if (age === null) return 'unknown';
     if (age < 180) return '0-180d';
@@ -281,40 +246,134 @@
     if (age < 1100) return '730-1100d';
     return '>1100d';
   }
-  function oddsCtx(peers, asOf, global) {
+  function cohortCtx(train, asOf, global) {
     var bAcc = new Map(), cAcc = new Map();
-    for (var i = 0; i < peers.length; i++) {
-      var p = peers[i];
+    for (var i = 0; i < train.length; i++) {
+      var p = train[i], hasToken = !isPreToken(p);
       var b = ageBucket(ageDays(asOf, p.listed_at));
-      var bv = bAcc.get(b) || { n: 0, live: 0 }; bv.n++; if (!isPreToken(p)) bv.live++; bAcc.set(b, bv);
-      var c = p.category === null ? 'null' : p.category;
-      var cv = cAcc.get(c) || { n: 0, live: 0 }; cv.n++; if (!isPreToken(p)) cv.live++; cAcc.set(c, cv);
+      var bv = bAcc.get(b) || { n: 0, live: 0 }; bv.n++; if (hasToken) bv.live++; bAcc.set(b, bv);
+      var c = catOf(p);
+      var cv = cAcc.get(c) || { n: 0, live: 0 }; cv.n++; if (hasToken) cv.live++; cAcc.set(c, cv);
     }
+    function shrunk(acc, key) { var v = acc.get(key); return v === undefined ? global : (v.live + ODDS_K * global) / (v.n + ODDS_K); }
     var order = ['0-180d', '180-365d', '365-730d', '730-1100d', '>1100d', 'unknown'];
     var buckets = order.filter(function (b) { return bAcc.has(b); }).map(function (b) {
       var v = bAcc.get(b);
-      return { bucket: b, n: v.n, with_token: v.live, raw_rate: round4(v.live / v.n), shrunk_rate: round4((v.live + ODDS_K * global) / (v.n + ODDS_K)) };
+      return { bucket: b, n: v.n, with_token: v.live, raw_rate: r4(v.live / v.n), shrunk_rate: r4((v.live + ODDS_K * global) / (v.n + ODDS_K)) };
     });
-    function shrunk(acc, key) { var v = acc.get(key); return v === undefined ? global : (v.live + ODDS_K * global) / (v.n + ODDS_K); }
     function rateFor(p, age) {
       var ar = shrunk(bAcc, ageBucket(age));
-      var cr = shrunk(cAcc, p.category === null ? 'null' : p.category);
+      var cr = shrunk(cAcc, catOf(p));
       var o = ODDS_W_AGE * ar + (1 - ODDS_W_AGE) * cr;
-      return { odds: Math.min(0.99, Math.max(0.01, o)), bucket: ageBucket(age), ageRate: round4(ar), catRate: round4(cr) };
+      return { odds: clamp01(o), bucket: ageBucket(age), ageRate: r4(ar), catRate: r4(cr) };
     }
-    return { buckets: buckets, rateFor: rateFor };
+    return { buckets: buckets, rateFor: rateFor, shrunkAge: function (age) { return shrunk(bAcc, ageBucket(age)); }, shrunkCat: function (cat) { return shrunk(cAcc, cat === null ? 'null' : cat); } };
+  }
+  function knnCtx(train, asOf, global) {
+    var pre = train.map(function (p) {
+      var age = ageDays(asOf, p.listed_at);
+      return [isPreToken(p) ? 0 : 1, Math.log(p.tvl_usd), catOf(p), Math.log((age === null ? 365 : age) + 30)];
+    });
+    function rateFor(p, age) {
+      var lTvl = Math.log(p.tvl_usd), cat = catOf(p), lAge = Math.log((age === null ? 365 : age) + 30);
+      var ds = pre.map(function (q) {
+        return [Math.abs(q[1] - lTvl) + (q[2] === cat ? 0 : 1) + 0.5 * Math.abs(q[3] - lAge), q[0]];
+      });
+      ds.sort(function (a, b) { return a[0] - b[0]; });
+      var s = 0, k = Math.min(KNN_K, ds.length);
+      for (var i = 0; i < k; i++) s += ds[i][1];
+      return { odds: clamp01((s + KNN_SHRINK * global) / (k + KNN_SHRINK)) };
+    }
+    return { rateFor: rateFor };
+  }
+  function logitCtx(train, asOf, global) {
+    var co = cohortCtx(train, asOf, global);
+    var peers = train.map(function (p) { return [Math.log(p.tvl_usd), isPreToken(p) ? 0 : 1]; });
+    function bands(l) {
+      var n5 = 0, s5 = 0, n1 = 0, s1 = 0;
+      for (var i = 0; i < peers.length; i++) {
+        var d = Math.abs(peers[i][0] - l);
+        if (d <= 0.5) { n5++; s5 += peers[i][1]; }
+        if (d <= 1) { n1++; s1 += peers[i][1]; }
+      }
+      return [(s5 + 5 * global) / (n5 + 5), (s1 + 5 * global) / (n1 + 5)];
+    }
+    var cAcc = new Map();
+    for (var i = 0; i < train.length; i++) { var c = catOf(train[i]); cAcc.set(c, (cAcc.get(c) || 0) + 1); }
+    var topCats = [];
+    cAcc.forEach(function (n, c) { if (n >= 15) topCats.push(c); });
+    topCats.sort();
+    function ms(a) { var m = 0; for (var i = 0; i < a.length; i++) m += a[i]; m /= a.length; var s = 0; for (var j = 0; j < a.length; j++) s += (a[j] - m) * (a[j] - m); return [m, Math.sqrt(s / a.length) || 1]; }
+    var lT = ms(train.map(function (p) { return Math.log(p.tvl_usd); }));
+    var lA = ms(train.map(function (p) { var a = ageDays(asOf, p.listed_at); return a === null ? null : Math.log(a + 1); }).filter(function (x) { return x !== null; }));
+    var ch = ms(train.map(function (p) { return p.change_7d === null ? 0 : Math.max(-50, Math.min(200, p.change_7d)); }));
+    var nc = ms(train.map(function (p) { return (p.chains || []).length; }));
+    function feats(p, age) {
+      var l = Math.log(p.tvl_usd), bd = bands(l), cat = catOf(p);
+      var f = [1, (l - lT[0]) / lT[1], age === null ? 0 : (Math.log(age + 1) - lA[0]) / lA[1], age === null ? 1 : 0,
+        ((p.change_7d === null ? 0 : Math.max(-50, Math.min(200, p.change_7d))) - ch[0]) / ch[1],
+        (((p.chains || []).length) - nc[0]) / nc[1], bd[0], bd[1], co.shrunkAge(age), co.shrunkCat(cat)];
+      for (var i = 0; i < topCats.length; i++) f.push(cat === topCats[i] ? 1 : 0);
+      return f;
+    }
+    function solve(A, b) {
+      var n = b.length, M = A.map(function (r, i) { return r.concat([b[i]]); });
+      for (var c = 0; c < n; c++) {
+        var piv = c;
+        for (var r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+        var t = M[c]; M[c] = M[piv]; M[piv] = t;
+        var d = M[c][c] || 1e-12;
+        for (var q = 0; q < n; q++) { if (q === c) continue; var f = M[q][c] / d; for (var k = c; k <= n; k++) M[q][k] -= f * M[c][k]; }
+      }
+      return M.map(function (r, i) { return r[n] / (r[i] || 1e-12); });
+    }
+    var X = train.map(function (p) { return feats(p, ageDays(asOf, p.listed_at)); });
+    var y = train.map(function (p) { return isPreToken(p) ? 0 : 1; });
+    var d = X[0].length, w = new Array(d).fill(0);
+    w[0] = Math.log(0.55 / 0.45);
+    for (var it = 0; it < 25; it++) {
+      var grad = new Array(d).fill(0), H = [];
+      for (var j = 0; j < d; j++) H.push(new Array(d).fill(0));
+      for (var i = 0; i < X.length; i++) {
+        var z = 0;
+        for (var q = 0; q < d; q++) z += w[q] * X[i][q];
+        z = Math.max(-30, Math.min(30, z));
+        var pr = 1 / (1 + Math.exp(-z)), r = pr - y[i], v = Math.max(1e-6, pr * (1 - pr));
+        for (var a = 0; a < d; a++) { var xa = X[i][a]; grad[a] += r * xa; for (var b = 0; b < d; b++) H[a][b] += v * xa * X[i][b]; }
+      }
+      for (var j2 = 1; j2 < d; j2++) { grad[j2] += LOGIT_LAM * w[j2]; H[j2][j2] += LOGIT_LAM; }
+      var step = solve(H, grad), mx = 0;
+      for (var j3 = 0; j3 < d; j3++) { w[j3] -= step[j3]; mx = Math.max(mx, Math.abs(step[j3])); }
+      if (mx < 1e-6) break;
+    }
+    function rateFor(p, age) {
+      var f = feats(p, age), z = 0;
+      for (var j = 0; j < d; j++) z += w[j] * f[j];
+      z = Math.max(-30, Math.min(30, z));
+      return { odds: clamp01(1 / (1 + Math.exp(-z))) };
+    }
+    return { rateFor: rateFor };
+  }
+  function blendCtx(train, asOf) {
+    var global = train.filter(function (p) { return !isPreToken(p); }).length / train.length;
+    var co = cohortCtx(train, asOf, global), kn = knnCtx(train, asOf, global), lg = logitCtx(train, asOf, global);
+    function rateFor(p, age) {
+      var rc = co.rateFor(p, age);
+      var o = (1 - BLEND_LOGIT) * (BLEND_COHORT * rc.odds + (1 - BLEND_COHORT) * kn.rateFor(p, age).odds) + BLEND_LOGIT * lg.rateFor(p, age).odds;
+      return { odds: clamp01(o), bucket: rc.bucket, ageRate: rc.ageRate, catRate: rc.catRate };
+    }
+    return { global: global, buckets: co.buckets, rateFor: rateFor };
   }
   function buildOdds(snapshot) {
-    var g = snapshot.protocols.filter(function (p) { return !isPreToken(p); }).length / snapshot.protocols.length;
-    var ctx = oddsCtx(snapshot.protocols, snapshot.as_of, g);
-    return { global: round4(g), buckets: ctx.buckets, rateFor: ctx.rateFor };
+    var ctx = blendCtx(snapshot.protocols, snapshot.as_of);
+    return { global: r4(ctx.global), buckets: ctx.buckets, rateFor: ctx.rateFor };
   }
   function aucBrier(preds, acts) {
     var pos = [], neg = [], brier = 0;
     for (var i = 0; i < preds.length; i++) { brier += (preds[i] - acts[i]) * (preds[i] - acts[i]); (acts[i] === 1 ? pos : neg).push(preds[i]); }
     var auc = 0, pairs = 0;
     for (var a = 0; a < pos.length; a++) for (var b = 0; b < neg.length; b++) { pairs++; if (pos[a] > neg[b]) auc += 1; else if (pos[a] === neg[b]) auc += 0.5; }
-    return { auc: round4(pairs === 0 ? 0.5 : auc / pairs), brier: round4(brier / preds.length) };
+    return { auc: r4(pairs === 0 ? 0.5 : auc / pairs), brier: r4(brier / preds.length) };
   }
   function oddsCV(snapshot) {
     var all = snapshot.protocols.slice().sort(function (a, b) { return a.slug < b.slug ? -1 : 1; });
@@ -322,101 +381,97 @@
     for (var f = 0; f < 5; f++) {
       var test = all.filter(function (_, i) { return i % 5 === f; });
       var train = all.filter(function (_, i) { return i % 5 !== f; });
-      var g = train.filter(function (p) { return !isPreToken(p); }).length / train.length;
-      var ctx = oddsCtx(train, snapshot.as_of, g);
+      var ctx = blendCtx(train, snapshot.as_of);
       for (var t = 0; t < test.length; t++) { preds.push(ctx.rateFor(test[t], ageDays(snapshot.as_of, test[t].listed_at)).odds); acts.push(isPreToken(test[t]) ? 0 : 1); }
     }
     var dated = all.filter(function (p) { return p.listed_at !== null; }).sort(function (a, b) { return a.listed_at < b.listed_at ? -1 : 1; });
     var half = Math.floor(dated.length / 2);
-    var tr = dated.slice(0, half), te = dated.slice(half);
-    var g2 = tr.filter(function (p) { return !isPreToken(p); }).length / tr.length;
-    var ctx2 = oddsCtx(tr, snapshot.as_of, g2);
+    var ctx2 = blendCtx(dated.slice(0, half), snapshot.as_of);
+    var te = dated.slice(half);
     var tp = te.map(function (p) { return ctx2.rateFor(p, ageDays(snapshot.as_of, p.listed_at)).odds; });
     var ta = te.map(function (p) { return isPreToken(p) ? 0 : 1; });
     return { five_fold: aucBrier(preds, acts), temporal: aucBrier(tp, ta) };
   }
   var CHAIN_GAS = {
-    ethereum: { fund: 5, setup: 8, action: 4 },
-    arbitrum: { fund: 0.3, setup: 0.5, action: 0.2 },
-    optimism: { fund: 0.3, setup: 0.5, action: 0.2 },
-    base: { fund: 0.3, setup: 0.5, action: 0.2 },
-    polygon: { fund: 0.1, setup: 0.2, action: 0.1 },
-    bsc: { fund: 0.3, setup: 0.3, action: 0.15 },
-    bnb: { fund: 0.3, setup: 0.3, action: 0.15 },
-    binance: { fund: 0.3, setup: 0.3, action: 0.15 },
-    solana: { fund: 0.05, setup: 0.1, action: 0.03 },
-    tron: { fund: 1, setup: 1, action: 0.5 },
-    avalanche: { fund: 0.3, setup: 0.5, action: 0.2 },
-    sui: { fund: 0.1, setup: 0.2, action: 0.05 },
-    aptos: { fund: 0.1, setup: 0.2, action: 0.05 },
+    ethereum: {fund:5,setup:8,action:4},
+    arbitrum: {fund:0.3,setup:0.5,action:0.2},
+    optimism: {fund:0.3,setup:0.5,action:0.2},
+    base: {fund:0.3,setup:0.5,action:0.2},
+    polygon: {fund:0.1,setup:0.2,action:0.1},
+    bsc: {fund:0.3,setup:0.3,action:0.15},
+    bnb: {fund:0.3,setup:0.3,action:0.15},
+    binance: {fund:0.3,setup:0.3,action:0.15},
+    solana: {fund:0.05,setup:0.1,action:0.03},
+    tron: {fund:1,setup:1,action:0.5},
+    avalanche: {fund:0.3,setup:0.5,action:0.2},
+    sui: {fund:0.1,setup:0.2,action:0.05},
+    aptos: {fund:0.1,setup:0.2,action:0.05},
   };
-  var DEFAULT_GAS = { fund: 1, setup: 1, action: 0.5 };
+  var DEFAULT_GAS = {fund:1,setup:1,action:0.5};
   function gasFor(chain) {
-    if (!chain) return DEFAULT_GAS;
-    var c = String(chain).toLowerCase().replace(/[^a-z]/g, '');
+    var c = chain ? String(chain).toLowerCase().replace(/[^a-z]/g, '') : '';
     return CHAIN_GAS[c] || DEFAULT_GAS;
   }
   function chainOf(p) { return p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
   function capitalFor(p) {
     if (p.tvl_usd >= 5000000000) return 250;
     if (p.tvl_usd >= 1000000000) return 150;
-    if (p.tvl_usd >= 100000000) return 100;
-    return 50;
+    return p.tvl_usd >= 100000000 ? 100 : 50;
   }
-  function holdDaysFor(age) {
-    if (age === null) return 30;
-    if (age < 180) return 60;
-    if (age < 365) return 45;
-    return 30;
-  }
+  function holdDaysFor(age) { return age === null ? 30 : age < 180 ? 60 : age < 365 ? 45 : 30; }
   function stepText(text, cost, time) {
     var s = text + ' Cost: ' + cost + '. Time: ' + time + '.';
     if (s.length > 600) s = s.slice(0, 596) + '...';
-    if (s.length < 20) s = s + ' Keep the position and check the protocol\'s own page.';
     return s;
   }
+  var ACTIONS = [
+    [/lend|cdp|collateral/, 'Lend {C} USDC into {N} on {H}, leave it earning.'],
+    [/dex|yield|leveraged farm/, 'Add {C} liquidity to {N}\'s main pool on {H}; leave it in place.'],
+    [/bridge/, 'Bridge {C} USDC to {H} via {N}; use the bridged funds in its app.'],
+    [/staking|restak/, 'Stake {C} of the chain\'s staking asset via {N}; keep the receipt token.'],
+    [/perpetual|derivative/, 'Deposit {C} USDC as margin on {N}; open one small hedged position.'],
+    [/prediction/, 'Fund {N} with {C}; take one position in an open market.'],
+    [/curator|allocator/, 'Deposit {C} into a {N} vault on {H}; hold the vault shares.'],
+    [/stable/, 'Mint or deposit {C} of the stable asset via {N} on {H}.'],
+    [/rwa/, 'Mint {C} of the protocol\'s yield-bearing asset on {H}; hold it.'],
+    [/insurance/, 'Buy {C} of cover from {N} on {H}; keep the policy active.'],
+  ];
   function actionFor(p, capital, chain) {
-    var c = (p.category || '').toLowerCase(), name = p.name;
-    if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0) return 'Lend $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and leave the deposit earning.';
-    if (c.indexOf('dex') >= 0 || c.indexOf('yield') >= 0 || c.indexOf('leveraged farm') >= 0) return 'Add $' + capital + ' of liquidity to ' + name + '\'s main pool on ' + chain + ' and leave the position in place.';
-    if (c.indexOf('bridge') >= 0) return 'Bridge $' + capital + ' of USDC to ' + chain + ' through ' + name + ', then use the bridged funds inside its app.';
-    if (c.indexOf('staking') >= 0 || c.indexOf('restak') >= 0) return 'Stake $' + capital + ' of the chain\'s staking asset through ' + name + ' and keep the receipt token.';
-    if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0) return 'Deposit $' + capital + ' of USDC as margin on ' + name + ' and open one small hedged position.';
-    if (c.indexOf('prediction') >= 0) return 'Fund ' + name + ' with $' + capital + ' and take one position in an open market.';
-    if (c.indexOf('curator') >= 0 || c.indexOf('allocator') >= 0) return 'Deposit $' + capital + ' into a ' + name + ' vault on ' + chain + ' and hold the vault shares.';
-    if (c.indexOf('stable') >= 0) return 'Mint or deposit $' + capital + ' of the stable asset through ' + name + ' on ' + chain + '.';
-    if (c.indexOf('rwa') >= 0) return 'Mint $' + capital + ' of the protocol\'s yield-bearing asset on ' + chain + ' and hold it.';
-    if (c.indexOf('insurance') >= 0) return 'Buy $' + capital + ' of cover from ' + name + ' on ' + chain + ' and keep the policy active.';
-    return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and leave the position open.';
+    var c = (p.category || '').toLowerCase();
+    for (var i = 0; i < ACTIONS.length; i++) {
+      if (ACTIONS[i][0].test(c)) return ACTIONS[i][1].split('{C}').join('$' + capital).split('{N}').join(p.name).split('{H}').join(chain);
+    }
+    return 'Deposit $' + capital + ' of USDC into ' + p.name + ' on ' + chain + ' and leave the position open.';
   }
   function farmSteps(p, age) {
     var chain = chainOf(p), capital = capitalFor(p), hold = holdDaysFor(age), weeks = Math.ceil(hold / 7), gas = gasFor(chain);
-    return [
-      stepText('Open a fresh wallet for this farm only and keep its seed phrase offline, never in a chat or a screenshot', 'no fee to create the wallet', '5 minutes'),
-      stepText('Fund the wallet on ' + chain + ' with the farm capital plus a gas buffer, using a route you have used before', '$' + capital + ' of capital plus about $' + gas.fund + ' of gas money', '10 minutes'),
-      stepText(actionFor(p, capital, chain), '$' + capital + ' deployed and about $' + gas.setup + ' of gas', '15 minutes to set up'),
-      stepText('Make one second, smaller real action in ' + p.name + ' a few days later, such as a top-up, swap, borrow, or vote, so the wallet is not a one-transaction account', 'about $' + gas.action + ' of gas', '10 minutes'),
-      stepText('Return once a week and do one real action so the activity spans several snapshots instead of a single day', 'about $' + gas.action + ' of gas a week', '10 minutes a week'),
-      stepText('Once a month, check the position size, rewards balance, and any protocol announcement from its official channels', 'no fee to check', '10 minutes a month'),
-      stepText('If the protocol runs governance, quests, or a testnet, complete one genuine task rather than repeating empty transactions', 'about $' + gas.action + ' of gas', '15 minutes'),
-      stepText('Keep the position open for at least ' + hold + ' days; airdrop snapshots reward persistence, not one-day deposits', 'the $' + capital + ' stays deployed for ' + weeks + ' weeks', hold + ' days'),
-      stepText('Before claiming anything, open ' + p.name + '\'s own points or rewards page and only ever follow a link the protocol itself publishes', 'no fee to check, and never pay to claim', '10 minutes'),
-      stepText('Record the wallet, dates, capital, gas, and every transaction hash in a farm log so the position can be repeated or unwound cleanly', 'nothing but the log', '5 minutes'),
+    var rows = [
+      ['Open a fresh wallet for this farm only; keep its seed phrase offline, never in a chat or screenshot', 'no fee to create the wallet', '5 minutes'],
+      ['Fund the wallet on ' + chain + ' with capital plus a gas buffer, using a route you already trust', '$' + capital + ' of capital plus about $' + gas.fund + ' of gas money', '10 minutes'],
+      [actionFor(p, capital, chain), '$' + capital + ' deployed and about $' + gas.setup + ' of gas', '15 minutes'],
+      ['A few days later, make a second smaller real action in ' + p.name + ' (top-up, swap, borrow, or vote) so the wallet is not a one-transaction account', 'about $' + gas.action + ' of gas', '10 minutes'],
+      ['Return weekly for one real action, so activity spans several snapshots, not one day', 'about $' + gas.action + ' of gas a week', '10 minutes a week'],
+      ['Monthly, check position size, rewards balance, and announcements from official channels', 'no fee to check', '10 minutes a month'],
+      ['If it runs governance, quests, or a testnet, do one genuine task instead of repeating empty transactions', 'about $' + gas.action + ' of gas', '15 minutes'],
+      ['Keep the position open at least ' + hold + ' days; snapshots reward persistence, not one-day deposits', 'the $' + capital + ' stays deployed for ' + weeks + ' weeks', hold + ' days'],
+      ['Before claiming, open ' + p.name + '\'s own points or rewards page; follow only links the protocol itself publishes', 'no fee to check, and never pay to claim', '10 minutes'],
+      ['Log the wallet, dates, capital, gas, and every transaction hash, so the position can be repeated or unwound cleanly', 'nothing but the log', '5 minutes'],
     ];
+    return rows.map(function (r) { return stepText(r[0], r[1], r[2]); });
   }
   function farmEconomics(p, age, odds, implied) {
     var capital = capitalFor(p), hold = holdDaysFor(age), weeks = Math.ceil(hold / 7), gas = gasFor(chainOf(p));
-    var gasCost = round2(gas.fund + gas.setup + gas.action + gas.action * weeks + gas.action);
-    var timeHours = round2(80 / 60 + (10 / 60) * weeks);
-    var opp = round2(capital * CAPITAL_APY * (hold / 365));
+    var gasCost = r2(gas.fund + gas.setup + gas.action + gas.action * weeks + gas.action);
+    var timeHours = r2(80 / 60 + (10 / 60) * weeks);
+    var opp = r2(capital * CAPITAL_APY * (hold / 365));
     var expected = odds * REFERENCE_SHARE * implied;
-    var net = round2(expected - gasCost - opp - timeHours * HOUR_VALUE_USD);
-    var uph = round2((expected - gasCost - opp) / timeHours);
+    var net = r2(expected - gasCost - opp - timeHours * HOUR_VALUE_USD);
+    var uph = r2((expected - gasCost - opp) / timeHours);
     return {
       capital_usd: capital, gas_usd: gasCost, time_hours: timeHours,
-      opportunity_cost_usd: opp, expected_farmer_value_usd: round2(expected),
+      opportunity_cost_usd: opp, expected_farmer_value_usd: r2(expected),
       net_usd: net, usd_per_hour: uph,
-      breakeven_odds: round4((gasCost + opp) / (REFERENCE_SHARE * implied)),
+      breakeven_odds: r4((gasCost + opp) / (REFERENCE_SHARE * implied)),
       breakeven_share: Math.round(((gasCost + opp) / (odds * implied)) * 1e6) / 1e6,
     };
   }
@@ -457,12 +512,12 @@
     var excluded = snapshot.protocols.filter(function (p) { return isPreToken(p) && !isRankable(p); })
       .map(function (p) { return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, reason: exclusionReason(p) }; })
       .sort(function (a, b) { return b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : 1); });
-    var liveCount = snapshot.protocols.filter(function (p) { return !isPreToken(p); }).length;
+    var liveCount = snapshot.protocols.length - ranked.length - excluded.length;
     var byReason = [];
-    for (var ei = 0; ei < excluded.length; ei++) {
-      var er = byReason.find(function (r) { return r.reason === excluded[ei].reason; });
-      if (er) er.n += 1; else byReason.push({ reason: excluded[ei].reason, n: 1 });
-    }
+    excluded.forEach(function (p) {
+      var er = byReason.find(function (r) { return r.reason === p.reason; });
+      if (er) er.n += 1; else byReason.push({ reason: p.reason, n: 1 });
+    });
     var audit = { total: snapshot.protocols.length, ranked: ranked.length, live: liveCount, excluded: excluded.length, by_reason: byReason };
     function impliedOf(p) { var v = Math.exp(fittedLogMcap(curve, p.tvl_usd)); return Math.min(1e14, Math.max(1, Math.round(v))); }
     var scored = ranked.map(function (p) {
@@ -486,30 +541,21 @@
       var rg = ranges[s.p.slug];
       return {
         rank: idx + 1, slug: s.p.slug, name: s.p.name, category: s.p.category, chains: s.p.chains,
-        tvl_usd: s.p.tvl_usd, change_7d: s.p.change_7d, mcap_usd: s.p.mcap_usd, listed_at: s.p.listed_at,
-        gecko_id: s.p.gecko_id, symbol: s.p.symbol, token_status: 'pre-token', watchlist: watch.has(s.p.slug),
+        tvl_usd: s.p.tvl_usd, change_7d: s.p.change_7d, watchlist: watch.has(s.p.slug),
         age_days: s.age, implied_value_usd: s.implied, implied_lo_usd: s.impliedLo, implied_hi_usd: s.impliedHi,
-        rank_lo: rg.lo, rank_hi: rg.hi, token_odds: round4(s.odds.odds),
+        rank_lo: rg.lo, rank_hi: rg.hi, token_odds: r4(s.odds.odds),
         expected_value_usd: Math.round(s.implied * s.odds.odds), ev_rank: evRank.get(s.p.slug), verdict: s.verdict,
-        model: {
-          intercept: round6(curve.intercept), slope: round6(curve.slope), center: round6(curve.center), quad: round6(curve.quad),
-          log_tvl: round4(Math.log(s.p.tvl_usd)), fitted_log_mcap: round4(fittedLogMcap(curve, s.p.tvl_usd)),
-          odds_age_bucket: s.odds.bucket, odds_age_rate: s.odds.ageRate, odds_category_rate: s.odds.catRate, age_days: s.age,
-        },
+        model: { odds_age_bucket: s.odds.bucket, odds_age_rate: s.odds.ageRate, odds_category_rate: s.odds.catRate },
         farm: s.farm, farm_steps: farmSteps(s.p, s.age),
       };
     });
-    return { board: board, curve: curve, validation: validation, oddsGlobal: odds.global, oddsBuckets: odds.buckets, audit: audit, fitSet: fitSet };
+    var widths = board.map(function (r) { return r.rank_hi - r.rank_lo; }).sort(function (a, b) { return a - b; });
+    return { board: board, curve: curve, validation: validation, oddsGlobal: odds.global, oddsBuckets: odds.buckets, audit: audit, fitSet: fitSet, excluded: excluded, rank_width_median: widths[Math.floor(widths.length / 2)], rank_width_max: widths[widths.length - 1] };
   }
   function liveRows(snapshot) {
     return snapshot.protocols.filter(function (p) { return !isPreToken(p); })
       .sort(function (a, b) { return (b.mcap_usd === null ? -1 : b.mcap_usd) - (a.mcap_usd === null ? -1 : a.mcap_usd) || b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : 1); })
-      .map(function (p) { return { slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, change_7d: p.change_7d, age_days: ageDays(snapshot.as_of, p.listed_at) }; });
-  }
-  function excludedRows(snapshot) {
-    return snapshot.protocols.filter(function (p) { return isPreToken(p) && !isRankable(p); })
-      .map(function (p) { return { slug: p.slug, name: p.name, category: p.category, tvl_usd: p.tvl_usd, reason: exclusionReason(p) }; })
-      .sort(function (a, b) { return b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : 1); });
+      .map(function (p) { return { slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, change_7d: p.change_7d }; });
   }
   function radarRow(row) {
     return {
@@ -528,32 +574,34 @@
   }
   function buildRadar(snapshot) {
     var b = buildBoard(snapshot);
-    var live = liveRows(snapshot), excluded = excludedRows(snapshot);
+    var live = liveRows(snapshot), excluded = b.excluded;
     var radar = {
       as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: MODEL_VERSION,
-      curve: { intercept: round6(b.curve.intercept), slope: round6(b.curve.slope), center: round6(b.curve.center), quad: round6(b.curve.quad), r2: round4(b.curve.r2), n: b.curve.n },
+      curve: { intercept: r6(b.curve.intercept), slope: r6(b.curve.slope), center: r6(b.curve.center), quad: r6(b.curve.quad), r2: r4(b.curve.r2), n: b.curve.n },
       validation: b.validation, odds_global: b.oddsGlobal, odds_buckets: b.oddsBuckets,
-      odds_cv: oddsCV(snapshot), chain_gas: CHAIN_GAS, audit: b.audit,
+      odds_cv: oddsCV(snapshot), audit: b.audit,
       total_implied_usd: b.board.reduce(function (s, r) { return s + r.implied_value_usd; }, 0),
       total_expected_usd: b.board.reduce(function (s, r) { return s + r.expected_value_usd; }, 0),
-      board_size: b.board.length, watchlist_size: snapshot.watchlist.length,
-      live_size: live.length, excluded_size: excluded.length,
+      watchlist_size: snapshot.watchlist.length,
+      rank_width_median: b.rank_width_median, rank_width_max: b.rank_width_max,
       rows: b.board.map(radarRow), live: live, excluded: excluded,
-      training: b.fitSet.map(function (p) { return { slug: p.slug, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, change_7d: p.change_7d, listed_at: p.listed_at, category: p.category }; }),
+      training: b.fitSet.map(function (p) { return { slug: p.slug, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd }; }),
     };
     return { board: b.board, radar: radar };
   }
   globalThis.RadarModel = {
     MODEL_VERSION: MODEL_VERSION, REFERENCE_SHARE: REFERENCE_SHARE, HOUR_VALUE_USD: HOUR_VALUE_USD,
-    CAPITAL_APY: CAPITAL_APY, ODDS_K: ODDS_K, ODDS_W_AGE: ODDS_W_AGE,
+    CAPITAL_APY: CAPITAL_APY, ODDS_K: ODDS_K, ODDS_W_AGE: ODDS_W_AGE, KNN_K: KNN_K, KNN_SHRINK: KNN_SHRINK,
+    LOGIT_LAM: LOGIT_LAM, BLEND_COHORT: BLEND_COHORT, BLEND_LOGIT: BLEND_LOGIT,
     BOOTSTRAP_REFITS: BOOTSTRAP_REFITS, BOOTSTRAP_SEED: BOOTSTRAP_SEED, CHAIN_GAS: CHAIN_GAS,
-    ageDays: ageDays, isPreToken: isPreToken, exclusionReason: exclusionReason, isRankable: isRankable,
+    ageDays: ageDays, isPreToken: isPreToken, catOf: catOf, exclusionReason: exclusionReason, isRankable: isRankable,
     olsCurve: olsCurve, quadCurve: quadCurve, fittedLogMcap: fittedLogMcap,
     validate: validate, fitPredictors: fitPredictors,
-    ageBucket: ageBucket, buildOdds: buildOdds, oddsCV: oddsCV, aucBrier: aucBrier,
+    ageBucket: ageBucket, cohortCtx: cohortCtx, knnCtx: knnCtx, logitCtx: logitCtx, blendCtx: blendCtx,
+    buildOdds: buildOdds, oddsCV: oddsCV, aucBrier: aucBrier,
     gasFor: gasFor, chainOf: chainOf, capitalFor: capitalFor, holdDaysFor: holdDaysFor,
     stepText: stepText, actionFor: actionFor, farmSteps: farmSteps, farmEconomics: farmEconomics,
     verdictFor: verdictFor, bootstrapRankRanges: bootstrapRankRanges, buildBoard: buildBoard,
-    liveRows: liveRows, excludedRows: excludedRows, radarRow: radarRow, buildRadar: buildRadar,
+    liveRows: liveRows, radarRow: radarRow, buildRadar: buildRadar,
   };
 })();

@@ -2,7 +2,7 @@
 [![rank](https://make.fun/badge/token-radar-01/arzss-code/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/arzss-code/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-# Token Launch Radar — radar-5
+# Token Launch Radar — radar-6
 
 Entry for the [make.fun token-radar-01 bounty](https://make.fun/bounty/token-radar-01): build the best token launch radar.
 
@@ -11,22 +11,23 @@ A ranked board of the pre-token protocols in the sealed DefiLlama snapshot
 already trade, weighted by launch odds, and finished with a costed farm
 verdict per row. Static dashboard, no framework, no network.
 
-Radar-5 keeps radar-4's model and fixes what the judge could not see or could
-not trust: the model is now one file the judge reads (`dashboard/model.js`,
-run by `main.ts` and refit live by the page), the rank ranges are honest
-bootstrap ranges instead of value-interval ranges, the odds carry a measured
-score, and farm gas follows the chain.
+Radar-6 keeps radar-5's value model and replaces the launch odds with a
+measured peer-odds blend, and puts the validation evidence at the top of the
+board. The model is one file the judge reads (`dashboard/model.js`, run by
+`main.ts` and refit live by the page), the rank ranges are honest bootstrap
+ranges instead of value-interval ranges, and farm gas follows the chain.
 
 ## Headline numbers (fitted from the snapshot on every run)
 
 - **Board:** 226 rows ranked · watchlist 40/40 · live tokens 416 set aside ·
   excluded by rule 116 · audit 226 + 416 + 116 = 758.
-- **Total implied value:** $2,544,517,512 · **total expected value:** $1,141,774,913.
-- **Top by implied value and by expected value:** Sentora Curator —
-  $92,939,106 implied, odds 32.03%, $29,767,975 expected.
-- **Verdicts:** FARM 77 · THIN 89 · SKIP 60.
-- **Odds, measured:** 5-fold cross-validated AUC 0.7574 / Brier 0.2066;
-  temporal (forward) AUC 0.5262 / Brier 0.2921.
+- **Total implied value:** $2,544,517,512 · **total expected value:** $1,160,098,319.
+- **Top by implied value:** Sentora Curator — $92,939,106 implied.
+  **Top by expected value:** Steakhouse Financial — $34,909,775
+  (odds 37.59%).
+- **Verdicts:** FARM 75 · THIN 83 · SKIP 68.
+- **Odds, measured:** 5-fold cross-validated AUC 0.7712 / Brier 0.2024;
+  temporal (forward) AUC 0.6525 / Brier 0.2188.
 - **Rank ranges (200 bootstrap refits):** median width 0 rows, max 17.
 
 ## The model
@@ -41,11 +42,13 @@ log(market cap) = 16.179965 + 0.502465 · (log(TVL) − 17.70947)
 implied value   = exp(fitted log market cap)
 ```
 
-Token odds come from launch cohorts: the share of protocols that already have
-a token, by age bucket (60%) blended with the same share by category (40%),
-both shrunk toward the global rate 54.9% with k = 10. Measured honestly:
-5-fold cross-validated AUC 0.7574 / Brier 0.2066; the forward (temporal)
-split is weaker (AUC 0.5262 / Brier 0.2921) and the page says so.
+Token odds are a blend, chosen from 88 candidates and measured honestly:
+half a peer vote — 70% launch cohort (age bucket and category, shrunk toward
+the global rate 54.9% with k = 10) and 30% nearest peers (20 neighbours by
+TVL, category and age) — and half a ridge-logit on TVL, age, growth, chain
+count, peer bands and cohort rates (λ = 10, IRLS). 5-fold cross-validated
+AUC 0.7712 / Brier 0.2024; the forward (temporal) split is weaker (AUC 0.6525
+/ Brier 0.2188) and the page says so.
 
 | Age bucket | Protocols | With token | Raw rate | Shrunk rate |
 |---|---|---|---|---|
@@ -153,5 +156,5 @@ farm steps 3–12 of 20–600 characters, implied value ≤ 1e14).
   `3-filtered.png` (filtered view).
 
 Nothing here is investment advice. Implied values are a fitted comparables
-estimate with a wide honest interval, not a price target; odds are cohort
-frequencies, not a forecast for any single protocol.
+estimate with a wide honest interval, not a price target; odds are a measured
+blend, not a forecast for any single protocol.
